@@ -1,5 +1,5 @@
 """
-MFP Sandbox Bot - Momentum Sequence (5m) on NAS100, S&P 500 and BTC.
+MFP Sandbox Bot - Momentum Sequence (5m) on NAS100, S&P 500, BTC and Gold (Gold uses 3 candles).
 (c) Chai.Ron_999 - strategy logic adapted from "Momentum Sequence Strategy [Herman]" (MPL 2.0)
 
 Setup (checked on every CLOSED 5m candle):
@@ -27,7 +27,7 @@ KEY     = os.environ.get("MFP_TEST_KEY", "").strip()
 DRY_RUN = os.environ.get("DRY_RUN", "true").strip().lower() != "false"
 WINDOWS = os.environ.get("WINDOWS_ONLY", "false").strip().lower() == "true"
 ACCOUNT_ID = os.environ.get("MFP_ACCOUNT_ID", "").strip() or "jh7czv60bxgzd84yxyexrv8x2h8khr1f"   # API Sandbox 2
-ONLY = [s.strip().upper() for s in (os.environ.get("MARKETS", "") or "NAS100,SP500,BTC").split(",") if s.strip()]
+ONLY = [s.strip().upper() for s in (os.environ.get("MARKETS", "") or "NAS100,SP500,BTC,GOLD").split(",") if s.strip()]
 
 # name -> (MFP market_id, Hyperliquid candle coin)
 MARKETS = {
@@ -39,7 +39,9 @@ MARKETS = {
 }
 
 TF          = "5m"
-FOLLOWING   = int(os.environ.get("FOLLOWING_CANDLES", "") or 5)   # candles after the main candle
+FOLLOWING   = int(os.environ.get("FOLLOWING_CANDLES", "") or 5)   # candles after the main candle (default)
+# Per-market override (from the backtest): Gold works with 3 candles, not 5.
+FOLLOWING_BY_MARKET = {} if os.environ.get("FOLLOWING_CANDLES") else {"GOLD": 3}
 TP_R        = float(os.environ.get("TP_R", "") or 1.5)            # target in R
 LONGS, SHORTS = True, True
 RISK_USD    = float(os.environ.get("RISK_USD", "") or 100)        # $ lost if the stop is hit
@@ -155,9 +157,9 @@ def in_windows():
     return (18 * 60 + 30 <= m < 23 * 60) or (60 <= m < 3 * 60 + 30)
 
 
-def signal(c):
+def signal(c, n=None):
     """Momentum Sequence on the last closed candles. Returns dict or None."""
-    n = FOLLOWING
+    n = n or FOLLOWING
     if len(c) < n + 1:
         return None
     main, seq = c[-n - 1], c[-n:]
@@ -210,8 +212,9 @@ def manage(name, pos, orders):
 
 
 def try_entry(name, mk, acc_id, hl_coin, size_step, min_size, max_lev):
-    c, hl_last = candles(hl_coin, TF, FOLLOWING + 20)
-    sig = signal(c)
+    n = FOLLOWING_BY_MARKET.get(name, FOLLOWING)
+    c, hl_last = candles(hl_coin, TF, n + 20)
+    sig = signal(c, n)
     if not sig:
         log(f"[{name}] No setup.")
         return
