@@ -1,5 +1,5 @@
 """
-MFP Sandbox Bot - Momentum Sequence (5m) on NAS100 and S&P 500.
+MFP Sandbox Bot - Momentum Sequence (5m) on NAS100, S&P 500 and BTC.
 (c) Chai.Ron_999 - strategy logic adapted from "Momentum Sequence Strategy [Herman]" (MPL 2.0)
 
 Setup (checked on every CLOSED 5m candle):
@@ -26,7 +26,7 @@ KEY     = os.environ.get("MFP_TEST_KEY", "").strip()
 DRY_RUN = os.environ.get("DRY_RUN", "true").strip().lower() != "false"
 WINDOWS = os.environ.get("WINDOWS_ONLY", "false").strip().lower() == "true"
 ACCOUNT_ID = os.environ.get("MFP_ACCOUNT_ID", "").strip() or "jh7czv60bxgzd84yxyexrv8x2h8khr1f"   # API Sandbox 2
-ONLY = [s.strip().upper() for s in (os.environ.get("MARKETS", "") or "NAS100,SP500").split(",") if s.strip()]
+ONLY = [s.strip().upper() for s in (os.environ.get("MARKETS", "") or "NAS100,SP500,BTC").split(",") if s.strip()]
 
 # name -> (MFP market_id, Hyperliquid candle coin)
 MARKETS = {

@@ -1,7 +1,7 @@
 # MFP Sandbox Bot - Momentum Sequence
 (c) Chai.Ron_999
 
-Trades the Momentum Sequence setup (5m, 5 candles, target 1.5R, long + short) on NAS100 and S&P 500
+Trades the Momentum Sequence setup (5m, 5 candles, target 1.5R, long + short) on NAS100, S&P 500 and BTC
 in the MyFundedPerps **sandbox** account "API Sandbox 2". Runs on GitHub Actions.
 
 Repo variables (Settings -> Secrets and variables -> Actions -> Variables), all optional:
