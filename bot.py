@@ -7,7 +7,8 @@ Setup (checked on every CLOSED 5m candle):
          none of them trading below the main candle's low.
   SHORT: the mirror image (green main candle, 5 red candles, each closing lower, none above its high).
 Exits: stop at the main candle's low (long) / high (short), target at 1.5R.
-       Once a trade is +1R, the stop moves to lock +0.5R (LOCK_AT_R / LOCK_R).
+       NAS100 and Gold: half the position is closed at +60 NAS points (0.2247%), then the stop goes to entry.
+       BTC and Silver: once a trade is +1R, the stop moves to lock +0.5R (LOCK_AT_R / LOCK_R).
 Size: fixed dollar risk per trade (RISK_USD), so a wide stop means a smaller position.
 
 Signals use Hyperliquid candles (free data). Stop and target are shifted onto the live MFP price.
@@ -50,6 +51,9 @@ MAX_LOSSES  = int(os.environ.get("MAX_LOSSES", "") or 2)          # bot losses p
 MAX_LEV     = 10
 LOCK_AT_R   = float(os.environ.get("LOCK_AT_R", "") or 1.0)   # when profit reaches this many R...
 LOCK_R      = float(os.environ.get("LOCK_R", "") or 0.5)      # ...move the stop to lock this many R
+# Markets that take HALF the position off early (60 NAS points = 0.2247% of price), then move the
+# stop to entry. The other half keeps running to the 1.5R target. Other markets use the lock above.
+PARTIAL_AT = {"NAS100": 0.002247, "GOLD": 0.002247}
 SIGNAL_MAX_AGE_MIN = 6
 TZ_IL = timezone(timedelta(hours=2))
 
@@ -172,11 +176,8 @@ def signal(c, n=None):
     return None
 
 
-def manage(name, pos, orders):
-    """Show the open trade; once it is LOCK_AT_R in profit, move the stop to lock LOCK_R."""
+def exits(pos, orders, price):
     long_side = pos["side"] == "long"
-    entry, size = float(pos["entry_price"]), float(pos["size"])
-    price = quote(pos["market_id"], "sell" if long_side else "buy", size)
     mine = [o for o in orders if o.get("market_id") == pos["market_id"] and num(o, "trigger_price", "price")]
     stop = tgt = None
     for o in mine:
@@ -185,30 +186,88 @@ def manage(name, pos, orders):
             stop = (o, px)
         else:
             tgt = (o, px)
-    pnl = ((price - entry) if long_side else (entry - price)) * size
-    log(f"[{name}] OPEN {pos['side']} {size} @ {entry:.2f} | now {price:.2f} | P/L ${pnl:+.0f} | "
-        f"stop {stop[1] if stop else 'NONE'} | target {tgt[1] if tgt else 'NONE'}")
-    if not stop or not tgt:
-        return
-    r = abs(tgt[1] - entry) / TP_R
-    if r <= 0:
-        return
-    gain_r = ((price - entry) if long_side else (entry - price)) / r
-    lock = entry + LOCK_R * r if long_side else entry - LOCK_R * r
-    already = (stop[1] >= lock - 1e-9) if long_side else (stop[1] <= lock + 1e-9)
-    if gain_r < LOCK_AT_R or already:
-        return
-    lock = round(lock, 2)
-    log(f"[{name}] +{gain_r:.2f}R reached: MOVE STOP {stop[1]:.2f} -> {lock:.2f} (locks +{LOCK_R}R = ${LOCK_R*r*size:.0f})")
+    return mine, stop, tgt
+
+
+def move_stop(name, pos, mine, stop, new, size, why):
+    log(f"[{name}] MOVE STOP {stop[1]:.2f} -> {new:.2f} ({why})")
     if DRY_RUN:
         log(f"[{name}] DRY_RUN: not sending.")
         return
     body = {"expected_position_size": size,
             "expected_orders": [{"order_id": o["id"], "price": num(o, "trigger_price", "price"),
                                  "size": num(o, "size") or size} for o in mine],
-            "operations": [{"kind": "modify", "order_id": stop[0]["id"], "price": lock}]}
+            "operations": [{"kind": "modify", "order_id": stop[0]["id"], "price": new}]}
     mfp("PUT", f"/positions/{pos['id']}/exit-orders", body)
     log(f"[{name}] Stop moved. This trade can no longer lose.")
+
+
+def entry_size(history, market_id):
+    """Size of the bot's latest entry order on this market (to know if half was already taken)."""
+    best = None
+    for o in history:
+        if o.get("market_id") == market_id and str(o.get("client_order_id") or "").startswith("ms-"):
+            t = ts_ms(o.get("created_at") or o.get("submitted_at")) or 0
+            if best is None or t > best[0]:
+                best = (t, num(o, "filled_size", "size"))
+    return best[1] if best else None
+
+
+def manage(name, pos, orders, history, acc_id):
+    long_side = pos["side"] == "long"
+    entry, size = float(pos["entry_price"]), float(pos["size"])
+    price = quote(pos["market_id"], "sell" if long_side else "buy", size)
+    mine, stop, tgt = exits(pos, orders, price)
+    pnl = ((price - entry) if long_side else (entry - price)) * size
+    log(f"[{name}] OPEN {pos['side']} {size} @ {entry:.2f} | now {price:.2f} | P/L ${pnl:+.0f} | "
+        f"stop {stop[1] if stop else 'NONE'} | target {tgt[1] if tgt else 'NONE'}")
+    if not stop or not tgt:
+        return
+    gain = (price - entry) if long_side else (entry - price)
+    stop_at_be = (stop[1] >= entry) if long_side else (stop[1] <= entry)
+
+    if name in PARTIAL_AT:
+        orig = entry_size(history, pos["market_id"])
+        half_done = orig is not None and size < orig * 0.75
+        if half_done:
+            if not stop_at_be:
+                move_stop(name, pos, mine, stop, round(entry, 2), size, "half already taken -> break-even")
+            return
+        if gain < PARTIAL_AT[name] * entry:
+            return
+        m = mfp("GET", "/markets")["data"]
+        step = next((float(x.get("size_step") or 0.001) for x in m if x.get("market_id") == pos["market_id"]), 0.001)
+        half = round(int((size / 2) / step) * step, 6)
+        if half <= 0:
+            return
+        log(f"[{name}] +{gain:.2f} reached: TAKE HALF ({half} of {size}) at ~{price:.2f} = ${gain*half:+.0f}")
+        if DRY_RUN:
+            log(f"[{name}] DRY_RUN: not sending.")
+            return
+        idem = f"half-{pos['id']}"[:128]
+        mfp("POST", f"/positions/{pos['id']}/close", {"type": "market", "size": half, "client_order_id": idem}, idem=idem)
+        log(f"[{name}] Half closed.")
+        time.sleep(2)
+        fresh = [p for p in mfp("GET", f"/positions?account_id={acc_id}")["data"] if p.get("id") == pos["id"]]
+        if not fresh:
+            return
+        pos = fresh[0]
+        size = float(pos["size"])
+        orders = mfp("GET", f"/orders?account_id={acc_id}&status=working")["data"]
+        mine, stop, tgt = exits(pos, orders, price)
+        if stop:
+            move_stop(name, pos, mine, stop, round(entry, 2), size, "after half -> break-even")
+        return
+
+    r = abs(tgt[1] - entry) / TP_R
+    if r <= 0:
+        return
+    lock = entry + LOCK_R * r if long_side else entry - LOCK_R * r
+    already = (stop[1] >= lock - 1e-9) if long_side else (stop[1] <= lock + 1e-9)
+    if gain / r < LOCK_AT_R or already:
+        return
+    move_stop(name, pos, mine, stop, round(lock, 2), size,
+              f"+{gain/r:.2f}R reached, locks +{LOCK_R}R = ${LOCK_R*r*size:.0f}")
 
 
 def try_entry(name, mk, acc_id, hl_coin, size_step, min_size, max_lev):
@@ -264,6 +323,7 @@ def main(first=True):
     info = {m.get("market_id"): m for m in mfp("GET", "/markets")["data"]}
     positions = mfp("GET", f"/positions?account_id={acc_id}")["data"]
     orders = mfp("GET", f"/orders?account_id={acc_id}&status=working")["data"]
+    history = None
     losses = None
     for name in ONLY:
         if name not in MARKETS:
@@ -272,7 +332,12 @@ def main(first=True):
         try:
             pos = [p for p in positions if p.get("market_id") == mk and str(p.get("status", "open")) == "open"]
             if pos:
-                manage(name, pos[0], orders)
+                if history is None:
+                    try:
+                        history = mfp("GET", f"/orders?account_id={acc_id}&limit=100")["data"]
+                    except Exception:
+                        history = []
+                manage(name, pos[0], orders, history, acc_id)
                 continue
             if WINDOWS and not in_windows():
                 continue

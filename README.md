@@ -9,7 +9,8 @@ Repo variables (Settings -> Secrets and variables -> Actions -> Variables), all 
 - `MARKETS` = e.g. `NAS100,SP500,GOLD` (choices: NAS100, SP500, GOLD, SILVER, BTC)
 - `RISK_USD` = dollars lost if the stop is hit (default 100)
 - `TP_R` = target in R (default 1.5), `FOLLOWING_CANDLES` = 2-5 (default 5)
-- `LOCK_AT_R` / `LOCK_R` = at +1R move the stop to lock +0.5R (defaults 1.0 / 0.5)
+- NAS100 and Gold: half closed at +60 NAS points (0.2247%), then stop to entry
+- `LOCK_AT_R` / `LOCK_R` = BTC and Silver: at +1R move the stop to lock +0.5R (defaults 1.0 / 0.5)
 - `MAX_LOSSES` = bot losses per day before it stops (default 2)
 
 Secret: `MFP_TEST_KEY` (an `fp_test_` sandbox key).
