@@ -8,6 +8,7 @@ Setup (checked on every CLOSED 5m candle):
   SHORT: the mirror image (green main candle, 5 red candles, each closing lower, none above its high).
 Exits: stop at the main candle's low (long) / high (short), target at 1.5R.
        NAS100 and Gold: half the position is closed at +60 NAS points (0.2247%), then the stop goes to entry.
+       Gold also needs sequence volume >= 1.5x the 20-candle average.
        BTC and Silver: once a trade is +1R, the stop moves to lock +0.5R (LOCK_AT_R / LOCK_R).
 Size: fixed dollar risk per trade (RISK_USD), so a wide stop means a smaller position.
 
@@ -54,6 +55,9 @@ LOCK_R      = float(os.environ.get("LOCK_R", "") or 0.5)      # ...move the stop
 # Markets that take HALF the position off early (60 NAS points = 0.2247% of price), then move the
 # stop to entry. The other half keeps running to the 1.5R target. Other markets use the lock above.
 PARTIAL_AT = {"NAS100": 0.002247, "GOLD": 0.002247}
+# Volume filter (from the backtest): Gold only takes setups whose 3 sequence candles average at least
+# 1.5x the volume of the 20 candles before the main candle.
+VOLUME_MIN = {"GOLD": 1.5}
 SIGNAL_MAX_AGE_MIN = 6
 TZ_IL = timezone(timedelta(hours=2))
 
@@ -90,7 +94,7 @@ def candles(coin, interval, n):
     with urllib.request.urlopen(req, timeout=30) as r:
         rows = json.load(r)
     out = [{"t": c["t"], "T": c["T"], "o": float(c["o"]), "h": float(c["h"]),
-            "l": float(c["l"]), "c": float(c["c"])} for c in rows]
+            "l": float(c["l"]), "c": float(c["c"]), "v": float(c.get("v") or 0)} for c in rows]
     return [c for c in out if c["T"] < now], (out[-1]["c"] if out else None)
 
 
@@ -272,11 +276,18 @@ def manage(name, pos, orders, history, acc_id):
 
 def try_entry(name, mk, acc_id, hl_coin, size_step, min_size, max_lev):
     n = FOLLOWING_BY_MARKET.get(name, FOLLOWING)
-    c, hl_last = candles(hl_coin, TF, n + 20)
+    c, hl_last = candles(hl_coin, TF, n + 40)
     sig = signal(c, n)
     if not sig:
         log(f"[{name}] No setup.")
         return
+    if name in VOLUME_MIN and len(c) >= n + 21:
+        base = c[-n - 21:-n - 1]
+        avg = sum(b["v"] for b in base) / len(base)
+        seqv = sum(b["v"] for b in c[-n:]) / n
+        if avg <= 0 or seqv < VOLUME_MIN[name] * avg:
+            log(f"[{name}] Setup {sig['side']} skipped: volume {seqv:.0f} < {VOLUME_MIN[name]}x average {avg:.0f}.")
+            return
     age = (time.time() * 1000 - sig["bar"]["T"]) / 60000
     if age > SIGNAL_MAX_AGE_MIN:
         log(f"[{name}] Setup is {age:.0f} min old. Skipped.")
