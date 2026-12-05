@@ -1,0 +1,27 @@
+name: MFP sandbox bot
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"      # every 5 minutes (GitHub may run a few minutes late)
+  workflow_dispatch: {}        # "Run workflow" button for a manual run
+
+concurrency:
+  group: mfp-bot
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run bot
+        env:
+          MFP_TEST_KEY: ${{ secrets.MFP_TEST_KEY }}
+          DRY_RUN: ${{ vars.DRY_RUN || 'true' }}
+          WINDOWS_ONLY: ${{ vars.WINDOWS_ONLY || 'false' }}
+          MFP_ACCOUNT_ID: ${{ vars.MFP_ACCOUNT_ID || '' }}
+        run: python bot.py
