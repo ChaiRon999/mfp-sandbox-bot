@@ -29,5 +29,7 @@ jobs:
           TP_R: ${{ vars.TP_R || '' }}
           FOLLOWING_CANDLES: ${{ vars.FOLLOWING_CANDLES || '' }}
           MAX_LOSSES: ${{ vars.MAX_LOSSES || '' }}
+          LOCK_AT_R: ${{ vars.LOCK_AT_R || '' }}
+          LOCK_R: ${{ vars.LOCK_R || '' }}
           LOOP_MINUTES: ${{ github.event_name == 'schedule' && '62' || '0' }}
         run: python bot.py

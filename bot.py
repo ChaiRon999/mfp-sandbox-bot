@@ -6,7 +6,8 @@ Setup (checked on every CLOSED 5m candle):
   LONG : a red "main" candle, then 5 green candles in a row, each closing higher than the one before,
          none of them trading below the main candle's low.
   SHORT: the mirror image (green main candle, 5 red candles, each closing lower, none above its high).
-Exits: stop at the main candle's low (long) / high (short), target at 1.5R. Nothing else moves them.
+Exits: stop at the main candle's low (long) / high (short), target at 1.5R.
+       Once a trade is +1R, the stop moves to lock +0.5R (LOCK_AT_R / LOCK_R).
 Size: fixed dollar risk per trade (RISK_USD), so a wide stop means a smaller position.
 
 Signals use Hyperliquid candles (free data). Stop and target are shifted onto the live MFP price.
@@ -45,6 +46,8 @@ RISK_USD    = float(os.environ.get("RISK_USD", "") or 100)        # $ lost if th
 MAX_NOTIONAL = 100000.0                                       # never a position bigger than this
 MAX_LOSSES  = int(os.environ.get("MAX_LOSSES", "") or 2)          # bot losses per day before it stops
 MAX_LEV     = 10
+LOCK_AT_R   = float(os.environ.get("LOCK_AT_R", "") or 1.0)   # when profit reaches this many R...
+LOCK_R      = float(os.environ.get("LOCK_R", "") or 0.5)      # ...move the stop to lock this many R
 SIGNAL_MAX_AGE_MIN = 6
 TZ_IL = timezone(timedelta(hours=2))
 
@@ -167,15 +170,43 @@ def signal(c):
     return None
 
 
-def show_open(name, pos):
+def manage(name, pos, orders):
+    """Show the open trade; once it is LOCK_AT_R in profit, move the stop to lock LOCK_R."""
     long_side = pos["side"] == "long"
     entry, size = float(pos["entry_price"]), float(pos["size"])
-    try:
-        price = quote(pos["market_id"], "sell" if long_side else "buy", size)
-        pnl = ((price - entry) if long_side else (entry - price)) * size
-        log(f"[{name}] OPEN {pos['side']} {size} @ {entry:.2f} | now {price:.2f} | P/L ${pnl:+.0f} (stop/target are on MFP)")
-    except Exception:
-        log(f"[{name}] OPEN {pos['side']} {size} @ {entry:.2f}")
+    price = quote(pos["market_id"], "sell" if long_side else "buy", size)
+    mine = [o for o in orders if o.get("market_id") == pos["market_id"] and num(o, "trigger_price", "price")]
+    stop = tgt = None
+    for o in mine:
+        px = num(o, "trigger_price", "price")
+        if (long_side and px < price) or ((not long_side) and px > price):
+            stop = (o, px)
+        else:
+            tgt = (o, px)
+    pnl = ((price - entry) if long_side else (entry - price)) * size
+    log(f"[{name}] OPEN {pos['side']} {size} @ {entry:.2f} | now {price:.2f} | P/L ${pnl:+.0f} | "
+        f"stop {stop[1] if stop else 'NONE'} | target {tgt[1] if tgt else 'NONE'}")
+    if not stop or not tgt:
+        return
+    r = abs(tgt[1] - entry) / TP_R
+    if r <= 0:
+        return
+    gain_r = ((price - entry) if long_side else (entry - price)) / r
+    lock = entry + LOCK_R * r if long_side else entry - LOCK_R * r
+    already = (stop[1] >= lock - 1e-9) if long_side else (stop[1] <= lock + 1e-9)
+    if gain_r < LOCK_AT_R or already:
+        return
+    lock = round(lock, 2)
+    log(f"[{name}] +{gain_r:.2f}R reached: MOVE STOP {stop[1]:.2f} -> {lock:.2f} (locks +{LOCK_R}R = ${LOCK_R*r*size:.0f})")
+    if DRY_RUN:
+        log(f"[{name}] DRY_RUN: not sending.")
+        return
+    body = {"expected_position_size": size,
+            "expected_orders": [{"order_id": o["id"], "price": num(o, "trigger_price", "price"),
+                                 "size": num(o, "size") or size} for o in mine],
+            "operations": [{"kind": "modify", "order_id": stop[0]["id"], "price": lock}]}
+    mfp("PUT", f"/positions/{pos['id']}/exit-orders", body)
+    log(f"[{name}] Stop moved. This trade can no longer lose.")
 
 
 def try_entry(name, mk, acc_id, hl_coin, size_step, min_size, max_lev):
@@ -225,10 +256,11 @@ def main(first=True):
         raise SystemExit(f"Sandbox account {ACCOUNT_ID} not found for this key.")
     acc_id = ACCOUNT_ID
     if first:
-        log(f"Start | Momentum Sequence {TF} N={FOLLOWING} TP={TP_R}R risk=${RISK_USD:.0f} | DRY_RUN={DRY_RUN} | markets={','.join(ONLY)}")
+        log(f"Start | Momentum Sequence {TF} N={FOLLOWING} TP={TP_R}R lock +{LOCK_R}R at +{LOCK_AT_R}R risk=${RISK_USD:.0f} | DRY_RUN={DRY_RUN} | markets={','.join(ONLY)}")
         log(f"Account {acc_id} | {accs[0].get('name')} | balance {accs[0].get('balance')}")
     info = {m.get("market_id"): m for m in mfp("GET", "/markets")["data"]}
     positions = mfp("GET", f"/positions?account_id={acc_id}")["data"]
+    orders = mfp("GET", f"/orders?account_id={acc_id}&status=working")["data"]
     losses = None
     for name in ONLY:
         if name not in MARKETS:
@@ -237,7 +269,7 @@ def main(first=True):
         try:
             pos = [p for p in positions if p.get("market_id") == mk and str(p.get("status", "open")) == "open"]
             if pos:
-                show_open(name, pos[0])
+                manage(name, pos[0], orders)
                 continue
             if WINDOWS and not in_windows():
                 continue
