@@ -1,12 +1,15 @@
-# MFP Sandbox Bot
+# MFP Sandbox Bot - Momentum Sequence
+(c) Chai.Ron_999
 
-Bollinger reversal on NAS100 (15m), 1 micro, trading only a MyFundedPerps **sandbox** account.
+Trades the Momentum Sequence setup (5m, 5 candles, target 1.5R, long + short) on NAS100 and S&P 500
+in the MyFundedPerps **sandbox** account "API Sandbox 2". Runs on GitHub Actions.
 
-- Runs every 5 minutes on GitHub Actions (`.github/workflows/bot.yml`).
-- Needs the repository secret `MFP_TEST_KEY` (an `fp_test_` sandbox key). Real keys are refused.
-- Starts in dry-run. Set the repository variable `DRY_RUN` to `false` to place sandbox orders.
-- Optional variable `WINDOWS_ONLY` = `true` to trade only 18:30–23:00 and 01:00–03:30 Israel time.
+Repo variables (Settings -> Secrets and variables -> Actions -> Variables), all optional:
+- `DRY_RUN` = `false` to send orders (default `true`, log only)
+- `MARKETS` = e.g. `NAS100,SP500,GOLD` (choices: NAS100, SP500, GOLD, SILVER, BTC)
+- `RISK_USD` = dollars lost if the stop is hit (default 100)
+- `TP_R` = target in R (default 1.5), `FOLLOWING_CANDLES` = 2-5 (default 5)
+- `MAX_LOSSES` = bot losses per day before it stops (default 2)
 
-Each run's log is in the **Actions** tab.
-
-© Chai.Ron_999
+Secret: `MFP_TEST_KEY` (an `fp_test_` sandbox key).
+Strategy logic adapted from "Momentum Sequence Strategy [Herman]" (MPL 2.0).

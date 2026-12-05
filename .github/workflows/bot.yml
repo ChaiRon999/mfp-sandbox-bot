@@ -24,5 +24,10 @@ jobs:
           DRY_RUN: ${{ vars.DRY_RUN || 'true' }}
           WINDOWS_ONLY: ${{ vars.WINDOWS_ONLY || 'false' }}
           MFP_ACCOUNT_ID: ${{ vars.MFP_ACCOUNT_ID || '' }}
+          MARKETS: ${{ vars.MARKETS || '' }}
+          RISK_USD: ${{ vars.RISK_USD || '' }}
+          TP_R: ${{ vars.TP_R || '' }}
+          FOLLOWING_CANDLES: ${{ vars.FOLLOWING_CANDLES || '' }}
+          MAX_LOSSES: ${{ vars.MAX_LOSSES || '' }}
           LOOP_MINUTES: ${{ github.event_name == 'schedule' && '62' || '0' }}
         run: python bot.py
