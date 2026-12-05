@@ -9,6 +9,7 @@ Setup (checked on every CLOSED 5m candle):
 Exits: stop at the main candle's low (long) / high (short), target at 1.5R.
        NAS100 and Gold: half the position is closed at +60 NAS points (0.2247%), then the stop goes to entry.
        Gold also needs sequence volume >= 1.5x the 20-candle average.
+       All markets: if price gets 90% of the way to the target and a minute later has not hit it, close.
        BTC and Silver: once a trade is +1R, the stop moves to lock +0.5R (LOCK_AT_R / LOCK_R).
 Size: fixed dollar risk per trade (RISK_USD), so a wide stop means a smaller position.
 
@@ -58,6 +59,9 @@ PARTIAL_AT = {"NAS100": 0.002247, "GOLD": 0.002247}
 # Volume filter (from the backtest): Gold only takes setups whose 3 sequence candles average at least
 # 1.5x the volume of the 20 candles before the main candle.
 VOLUME_MIN = {"GOLD": 1.5}
+# Near-miss exit (from the backtest): if price got NEAR_MISS of the way to the target and a minute
+# later the target still was not hit, close the whole remaining position at market.
+NEAR_MISS = float(os.environ.get("NEAR_MISS", "") or 0.9)
 SIGNAL_MAX_AGE_MIN = 6
 TZ_IL = timezone(timedelta(hours=2))
 
@@ -87,7 +91,7 @@ def q(market_id):
 
 def candles(coin, interval, n):
     now = int(time.time() * 1000)
-    ms = {"5m": 300000, "15m": 900000, "1h": 3600000}[interval]
+    ms = {"1m": 60000, "5m": 300000, "15m": 900000, "1h": 3600000}[interval]
     body = {"type": "candleSnapshot", "req": {"coin": coin, "interval": interval,
             "startTime": now - n * ms, "endTime": now}}
     req = urllib.request.Request(HL, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
@@ -217,7 +221,33 @@ def entry_size(history, market_id):
     return best[1] if best else None
 
 
-def manage(name, pos, orders, history, acc_id):
+def near_miss(name, pos, entry, price, tgt_px, hl_coin):
+    """True if price came NEAR_MISS of the way to the target at least a minute ago (target not hit)."""
+    opened = ts_ms(pos.get("opened_at") or pos.get("created_at"))
+    if not opened:
+        return False
+    now = time.time() * 1000
+    mins = int((now - opened) / 60000) + 2
+    if mins < 2:
+        return False
+    c1, hl_last = candles(hl_coin, "1m", min(mins, 1500))
+    c1 = [c for c in c1 if c["T"] >= opened]
+    if not c1 or not hl_last:
+        return False
+    off = price - hl_last                       # feed -> MFP offset
+    long_side = pos["side"] == "long"
+    dist = abs(tgt_px - entry)
+    for c in c1:
+        fav = (c["h"] + off - entry) if long_side else (entry - (c["l"] + off))
+        if fav >= NEAR_MISS * dist:
+            if now - c["T"] >= 60000:
+                log(f"[{name}] Price got {fav/dist*100:.0f}% of the way to the target and turned back.")
+                return True
+            return False
+    return False
+
+
+def manage(name, pos, orders, history, acc_id, hl_coin):
     long_side = pos["side"] == "long"
     entry, size = float(pos["entry_price"]), float(pos["size"])
     price = quote(pos["market_id"], "sell" if long_side else "buy", size)
@@ -226,6 +256,15 @@ def manage(name, pos, orders, history, acc_id):
     log(f"[{name}] OPEN {pos['side']} {size} @ {entry:.2f} | now {price:.2f} | P/L ${pnl:+.0f} | "
         f"stop {stop[1] if stop else 'NONE'} | target {tgt[1] if tgt else 'NONE'}")
     if not stop or not tgt:
+        return
+    if NEAR_MISS < 1 and near_miss(name, pos, entry, price, tgt[1], hl_coin):
+        log(f"[{name}] NEAR-MISS EXIT: closing {size} at ~{price:.2f} (P/L ${pnl:+.0f})")
+        if DRY_RUN:
+            log(f"[{name}] DRY_RUN: not sending.")
+            return
+        idem = f"near-{pos['id']}"[:128]
+        mfp("POST", f"/positions/{pos['id']}/close", {"type": "market", "client_order_id": idem}, idem=idem)
+        log(f"[{name}] Position closed.")
         return
     gain = (price - entry) if long_side else (entry - price)
     stop_at_be = (stop[1] >= entry) if long_side else (stop[1] <= entry)
@@ -348,7 +387,7 @@ def main(first=True):
                         history = mfp("GET", f"/orders?account_id={acc_id}&limit=100")["data"]
                     except Exception:
                         history = []
-                manage(name, pos[0], orders, history, acc_id)
+                manage(name, pos[0], orders, history, acc_id, hl_coin)
                 continue
             if WINDOWS and not in_windows():
                 continue
