@@ -126,6 +126,8 @@ def in_windows():
 # ---------------- account helpers ----------------
 def pick_account():
     accs = mfp("GET", "/accounts")["data"]
+    for a in accs:
+        log(f"sandbox account {a.get('id')} | {a.get('name') or a.get('product_name') or a.get('plan') or ''} | status {a.get('status')} | balance {a.get('balance')}")
     if ACCOUNT_ID:
         accs = [a for a in accs if a.get("id") == ACCOUNT_ID]
     accs = [a for a in accs if str(a.get("status", "")).lower() in ("active", "evaluation", "funded", "open")] or accs
