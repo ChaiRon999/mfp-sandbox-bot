@@ -2,7 +2,7 @@ name: MFP sandbox bot
 
 on:
   schedule:
-    - cron: "*/5 * * * *"      # every 5 minutes (GitHub may run a few minutes late)
+    - cron: "*/15 * * * *"     # GitHub actually starts it about hourly; each run watches ~1 hour
   workflow_dispatch: {}        # "Run workflow" button for a manual run
 
 concurrency:
@@ -12,7 +12,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -24,4 +24,5 @@ jobs:
           DRY_RUN: ${{ vars.DRY_RUN || 'true' }}
           WINDOWS_ONLY: ${{ vars.WINDOWS_ONLY || 'false' }}
           MFP_ACCOUNT_ID: ${{ vars.MFP_ACCOUNT_ID || '' }}
+          LOOP_MINUTES: ${{ github.event_name == 'schedule' && '62' || '0' }}
         run: python bot.py

@@ -139,20 +139,46 @@ def quote(market_id, side, size):
     return num(d, "estimated_fill_price", "mid", "reference_price")
 
 
+def ts_ms(v):
+    if isinstance(v, (int, float)):
+        return float(v) if v > 1e11 else float(v) * 1000
+    if isinstance(v, str) and v:
+        try:
+            return datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp() * 1000
+        except ValueError:
+            return None
+    return None
+
+
+def bot_orders(acc_id):
+    """Orders this bot sent (client_order_id starts with 'bb-'): list of (market_id, created ms)."""
+    try:
+        rows = mfp("GET", f"/orders?account_id={acc_id}&limit=100")["data"]
+    except Exception:
+        return []
+    out = []
+    for o in rows:
+        cid = str(o.get("client_order_id") or "")
+        if cid.startswith("bb-"):
+            out.append((o.get("market_id"), ts_ms(o.get("created_at") or o.get("submitted_at"))))
+    return out
+
+
 def lost_today(acc_id):
+    """True only if a trade OPENED BY THIS BOT closed at a loss today. Manual trades are ignored."""
     start = datetime.now(TZ_IL).replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000
+    mine = bot_orders(acc_id)
+    if not mine:
+        return False
     try:
         closed = mfp("GET", f"/positions?account_id={acc_id}&status=closed&limit=50")["data"]
     except Exception:
         return False
     for p in closed:
-        ts = p.get("closed_at")
-        if isinstance(ts, str):
-            try:
-                ts = datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp() * 1000
-            except ValueError:
-                ts = None
-        if ts and ts >= start and float(p.get("realized_pnl") or 0) < 0:
+        c, o = ts_ms(p.get("closed_at")), ts_ms(p.get("opened_at") or p.get("created_at"))
+        if not c or c < start or float(p.get("realized_pnl") or 0) >= 0 or not o:
+            continue
+        if any(mk == p.get("market_id") and t and abs(o - t) < 180000 for mk, t in mine):
             return True
     return False
 
@@ -243,7 +269,7 @@ def try_entry(name, mk, acc_id, hl_coin, size_step, max_lev):
     log(f"[{name}] ORDER SENT id={o.get('id')} status={o.get('status')} fill={o.get('fill_price')}")
 
 
-def main():
+def main(first=True):
     if not KEY.startswith("fp_test_"):
         raise SystemExit("MFP_TEST_KEY missing or not a sandbox (fp_test_) key. Refusing to run.")
     log(f"Start | DRY_RUN={DRY_RUN} | windows_only={WINDOWS} | markets={','.join(ONLY)}")
@@ -255,16 +281,14 @@ def main():
     info = {m.get("market_id"): m for m in mfp("GET", "/markets")["data"]}
     positions = mfp("GET", f"/positions?account_id={acc_id}")["data"]
     orders = mfp("GET", f"/orders?account_id={acc_id}&status=working")["data"]
-    try:
-        closed = mfp("GET", f"/positions?account_id={acc_id}&status=closed&limit=10")["data"]
-        for p in closed:
-            log(f"History: {p.get('market_id')} {p.get('side')} {p.get('size')} entry {p.get('entry_price')} "
-                f"exit {p.get('exit_price') or p.get('close_price')} pnl {p.get('realized_pnl')} "
-                f"opened {p.get('opened_at') or p.get('created_at')} closed {p.get('closed_at')}")
-        for p in positions:
-            log(f"Open: {json.dumps(p)[:500]}")
-    except Exception as e:
-        log(f"History read failed: {e}")
+    if first:
+        try:
+            for p in mfp("GET", f"/positions?account_id={acc_id}&status=closed&limit=5")["data"]:
+                log(f"History: {p.get('market_id')} {p.get('side')} {p.get('size')} entry {p.get('entry_price')} "
+                    f"pnl {p.get('realized_pnl')}")
+            log(f"Orders sent by this bot on record: {len(bot_orders(acc_id))}")
+        except Exception as e:
+            log(f"History read failed: {e}")
     stopped = None
     for name in ONLY:
         if name not in MARKETS:
@@ -291,8 +315,19 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except SystemExit as e:
-        log(str(e))
-        sys.exit(1 if "Refusing" in str(e) or "not found" in str(e) else 0)
+    # GitHub only starts scheduled runs about once an hour, so each run keeps watching
+    # for LOOP_MINUTES, checking every minute. Signals are never missed between runs.
+    loop_min = float(os.environ.get("LOOP_MINUTES", "0") or 0)
+    t0, first = time.time(), True
+    while True:
+        try:
+            main(first)
+        except SystemExit as e:
+            log(str(e))
+            sys.exit(1 if "Refusing" in str(e) or "not found" in str(e) else 0)
+        except Exception as e:
+            log(f"Run error: {e}")
+        first = False
+        if time.time() - t0 + 60 > loop_min * 60:
+            break
+        time.sleep(60)
