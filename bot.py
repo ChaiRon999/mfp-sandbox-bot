@@ -23,7 +23,7 @@ HL_COIN    = "xyz:XYZ100"
 KEY        = os.environ.get("MFP_TEST_KEY", "").strip()
 DRY_RUN    = os.environ.get("DRY_RUN", "true").strip().lower() != "false"
 WINDOWS    = os.environ.get("WINDOWS_ONLY", "false").strip().lower() == "true"
-ACCOUNT_ID = os.environ.get("MFP_ACCOUNT_ID", "").strip()
+ACCOUNT_ID = os.environ.get("MFP_ACCOUNT_ID", "").strip() or "jh7czv60bxgzd84yxyexrv8x2h8khr1f"   # API Sandbox 2
 
 SIZE       = 2.0      # units (1 MNQ = 2 units, $2 per point)
 LEVERAGE   = 10       # NAS100 composite allows up to 12x
@@ -130,9 +130,8 @@ def pick_account():
         log(f"sandbox account {a.get('id')} | {a.get('name') or a.get('product_name') or a.get('plan') or ''} | status {a.get('status')} | balance {a.get('balance')}")
     if ACCOUNT_ID:
         accs = [a for a in accs if a.get("id") == ACCOUNT_ID]
-    accs = [a for a in accs if str(a.get("status", "")).lower() in ("active", "evaluation", "funded", "open")] or accs
     if not accs:
-        raise SystemExit("No sandbox account found for this key.")
+        raise SystemExit(f"Sandbox account {ACCOUNT_ID} not found for this key.")
     return accs[0]
 
 
