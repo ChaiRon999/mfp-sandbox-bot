@@ -255,6 +255,16 @@ def main():
     info = {m.get("market_id"): m for m in mfp("GET", "/markets")["data"]}
     positions = mfp("GET", f"/positions?account_id={acc_id}")["data"]
     orders = mfp("GET", f"/orders?account_id={acc_id}&status=working")["data"]
+    try:
+        closed = mfp("GET", f"/positions?account_id={acc_id}&status=closed&limit=10")["data"]
+        for p in closed:
+            log(f"History: {p.get('market_id')} {p.get('side')} {p.get('size')} entry {p.get('entry_price')} "
+                f"exit {p.get('exit_price') or p.get('close_price')} pnl {p.get('realized_pnl')} "
+                f"opened {p.get('opened_at') or p.get('created_at')} closed {p.get('closed_at')}")
+        for p in positions:
+            log(f"Open: {json.dumps(p)[:500]}")
+    except Exception as e:
+        log(f"History read failed: {e}")
     stopped = None
     for name in ONLY:
         if name not in MARKETS:
