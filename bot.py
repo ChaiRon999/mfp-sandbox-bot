@@ -1,5 +1,5 @@
 """
-MFP Sandbox Bot - Bollinger reversal (15m) on NAS100, BTC and Gold.
+MFP Sandbox Bot - Bollinger reversal (15m) on NAS100, BTC, Gold and Silver.
 (c) Chai.Ron_999
 
 Runs once per call (GitHub Actions calls it every 5 minutes). For each market:
@@ -25,13 +25,14 @@ KEY     = os.environ.get("MFP_TEST_KEY", "").strip()
 DRY_RUN = os.environ.get("DRY_RUN", "true").strip().lower() != "false"
 WINDOWS = os.environ.get("WINDOWS_ONLY", "false").strip().lower() == "true"
 ACCOUNT_ID = os.environ.get("MFP_ACCOUNT_ID", "").strip() or "jh7czv60bxgzd84yxyexrv8x2h8khr1f"   # API Sandbox 2
-ONLY = [s.strip().upper() for s in os.environ.get("MARKETS", "NAS100,BTC,GOLD").split(",") if s.strip()]
+ONLY = [s.strip().upper() for s in os.environ.get("MARKETS", "NAS100,BTC,GOLD,SILVER").split(",") if s.strip()]
 
 # name -> (MFP market_id, Hyperliquid candle coin)
 MARKETS = {
     "NAS100": ("composite|XYZ100", "xyz:XYZ100"),
     "BTC":    ("binance|BTCUSDT", "BTC"),
     "GOLD":   ("binance|XAUUSDT", "xyz:GOLD"),
+    "SILVER": ("binance|XAGUSDT", "xyz:SILVER"),
 }
 
 NOTIONAL   = 53600.0   # ~ 1 MNQ (2 units of NAS100 at ~26,800). Same exposure on every market.
