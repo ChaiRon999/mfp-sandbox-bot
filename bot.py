@@ -26,7 +26,7 @@ WINDOWS    = os.environ.get("WINDOWS_ONLY", "false").strip().lower() == "true"
 ACCOUNT_ID = os.environ.get("MFP_ACCOUNT_ID", "").strip()
 
 SIZE       = 2.0      # units (1 MNQ = 2 units, $2 per point)
-LEVERAGE   = 20
+LEVERAGE   = 10       # NAS100 composite allows up to 12x
 BB_LEN     = 14
 BB_MULT    = 2.0
 STOP_BUF   = 2.0      # points beyond the signal candle's wick
@@ -137,11 +137,13 @@ def pick_account():
 def nas_market():
     mk = mfp("GET", "/markets")["data"]
     for m in mk:
-        if m.get("provider") == "composite" and (m.get("coin") == "XYZ100" or m.get("symbol") == "NAS100"):
-            return m["id"]
+        mid = m.get("market_id") or m.get("id")
+        if m.get("provider") == "composite" and m.get("coin") == "XYZ100":
+            return mid
     for m in mk:
-        if "XYZ100" in str(m.get("id")):
-            return m["id"]
+        mid = m.get("market_id") or m.get("id")
+        if "XYZ100" in str(mid):
+            return mid
     raise SystemExit("NAS100 market not found.")
 
 
