@@ -137,6 +137,18 @@ def bot_losses_today(acc_id):
     return n
 
 
+def is_mine(pos, acc_id):
+    """True only if this position was opened by a trend-bot order (client id starts with 'tc-')."""
+    opened = ts_ms(pos.get("opened_at") or pos.get("created_at"))
+    try:
+        rows = mfp("GET", f"/orders?account_id={acc_id}&limit=100")["data"]
+    except Exception:
+        return False
+    return any(str(o.get("client_order_id") or "").startswith(PREFIX) and o.get("market_id") == MARKET[1]
+               and opened and abs((ts_ms(o.get("created_at") or o.get("submitted_at")) or 0) - opened) < 180000
+               for o in rows)
+
+
 def manage(pos):
     long_side = pos["side"] == "long"
     entry, size = float(pos["entry_price"]), float(pos["size"])
@@ -202,7 +214,10 @@ def main(first):
     positions = [p for p in mfp("GET", f"/positions?account_id={acc_id}")["data"]
                  if p.get("market_id") == MARKET[1] and str(p.get("status", "open")) == "open"]
     if positions:
-        manage(positions[0])
+        if is_mine(positions[0], acc_id):
+            manage(positions[0])
+        else:
+            log("[NAS100] Open NAS100 position is MANUAL (not opened by the bot): not touching it, no new bot trade.")
         return
     sig = signal()
     if not sig:
