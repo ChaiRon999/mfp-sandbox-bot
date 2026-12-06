@@ -24,6 +24,7 @@ Trend continuation on NAS100, 1-minute chart: pullback that touches EMA50, takes
 low/high and closes back with the trend. Stop 50 / target 150 points, max hold 240 minutes.
 Skips trades against the 15m trend, in quiet markets and at 04:00-06:00 Israel time.
 Strong setups (15m trend with the trade, or price far from the 15m EMA20) risk 2x.
+Second signal: Wyckoff upthrust SHORT in a down trend after a correction (1x, same 50/150 exits).
 Workflow: `.github/workflows/trend.yml`. Repo variables (optional): `TC_DRY_RUN`, `TC_ACCOUNT_ID`,
 `TC_RISK_USD` (default 100), `TC_STRONG_MULT` (default 2), `TC_MAX_LOSSES` (default 0 = no daily limit).
 (c) Chai.Ron_999

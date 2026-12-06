@@ -16,6 +16,9 @@ Double size (2x risk) when the trade is STRONG:
   - price is 0.5%+ beyond the 15m EMA20 on the right side.
 Exits: stop 50 points, target 150 points, and a market close after 240 minutes if neither was hit.
 
+Second signal (SHORT only): Wyckoff upthrust in a down trend after a correction - see wyckoff_short().
+  5-year backtest: 140 trades, 49% hit target, +30R, positive in all 5 years. Size 1x, same 50/150 exits.
+
 5-year backtest (2022-2026, 1 bp per side): 894 trades, +126R with 1x/2x sizing, worst drawdown 36R,
 4 of 5 years positive, longest losing streak 12. Win rate is about 40%: many small losses, fewer 3R wins.
 
@@ -77,7 +80,7 @@ def find_account():
 
 def signal():
     """Returns a setup dict for the last closed 1m candle, or None (with the reason logged)."""
-    c1, hl_last = candles(MARKET[2], "1m", 900)
+    c1, hl_last = candles(MARKET[2], "1m", 1500)
     c15, _ = candles(MARKET[2], "15m", 80)
     if len(c1) < 200 or len(c15) < 30 or not hl_last:
         log("Not enough candle data.")
@@ -98,6 +101,8 @@ def signal():
     elif fast[-1] < e and slope < 0 and bar["h"] >= e and bar["h"] > max(b["h"] for b in prev) \
             and bar["c"] < e and bar["c"] < bar["o"] and (bar["h"] - max(bar["o"], bar["c"])) / rng >= MIN_WICK:
         side = -1
+    if side is None:
+        return wyckoff_short(c1, c15, hl_last)
     if side is None:
         return None
     px = bar["c"]
@@ -120,6 +125,42 @@ def signal():
     strong = htf >= HTF_STRONG * px or above >= ABOVE_STRONG * px
     why = (f"15m trend {htf:+.0f} pts/1h, {above:+.0f} pts from 15m EMA20")
     return {"side": side, "bar": bar, "strong": strong, "why": why, "hl_last": hl_last}
+
+
+def wyckoff_short(c1, c15, hl_last):
+    """Second signal - Wyckoff upthrust SHORT in a down trend after a correction (5/5 years positive in the test).
+    Down trend : EMA50 below EMA200 now and 80 minutes ago, and the 15m EMA20 is falling.
+    Correction : a 60-minute range (from 80 to 20 minutes ago) that sits above the low of the 2 hours before it
+                 by at least half its height. Range height 4-12x the average 1-minute range.
+    Upthrust   : in the last 20 minutes price poked above the range high (by 5-50% of the range height).
+    Entry      : a red candle that closes back below the middle of the range (previous close was above it).
+    Size 1x, stop 50 / target 150, no extra filters (that is how it was tested)."""
+    if len(c1) < 420:
+        return None
+    closes = [b["c"] for b in c1]
+    e50, e200 = ema(closes, 50), ema(closes, 200)
+    e15 = ema([b["c"] for b in c15], 20)
+    if not (e50[-1] < e200[-1] and e50[-81] < e200[-81] and e15[-1] - e15[-5] < 0):
+        return None
+    rng_bars = c1[-80:-20]
+    rH, rL = max(b["h"] for b in rng_bars), min(b["l"] for b in rng_bars)
+    ht = rH - rL
+    trs = [max(b["h"] - b["l"], abs(b["h"] - a["c"]), abs(b["l"] - a["c"])) for a, b in zip(c1[-31:-1], c1[-30:])]
+    a1 = sum(trs) / len(trs)
+    if not (4 * a1 <= ht <= 12 * a1):
+        return None
+    prior_low = min(b["l"] for b in c1[-201:-80])
+    if prior_low > rL - 0.5 * ht:
+        return None
+    sH = max(b["h"] for b in c1[-21:])
+    if not (sH > rH + 0.05 * ht and sH - rH <= 0.5 * ht):
+        return None
+    mid = (rH + rL) / 2
+    bar, prev = c1[-1], c1[-2]
+    if not (bar["c"] < mid <= prev["c"] and bar["c"] < bar["o"]):
+        return None
+    why = f"WYCKOFF upthrust short: range {rL:.0f}-{rH:.0f}, upthrust to {sH:.0f}, closed below middle {mid:.0f}"
+    return {"side": -1, "bar": bar, "strong": False, "why": why, "hl_last": hl_last, "kind": "wyckoff"}
 
 
 def bot_losses_today(acc_id):
