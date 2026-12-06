@@ -22,18 +22,18 @@ URL = "https://datafeed.dukascopy.com/datafeed/{s}/{y}/{m:02d}/{d:02d}/BID_candl
 
 def day(sym, dt):
     url = URL.format(s=sym, y=dt.year, m=dt.month - 1, d=dt.day)
-    for attempt in range(5):
+    for attempt in range(3):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=30) as r:
+            with urllib.request.urlopen(req, timeout=15) as r:
                 raw = r.read()
             break
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return []
-            time.sleep(2 + attempt * 3)
-        except Exception:
-            time.sleep(2 + attempt * 3)
+            print("HTTP", e.code, sym, dt, flush=True); time.sleep(1 + attempt * 2)
+        except Exception as e:
+            print("ERR", type(e).__name__, sym, dt, flush=True); time.sleep(1 + attempt * 2)
     else:
         print("FAILED", sym, dt, flush=True)
         return []
@@ -53,16 +53,21 @@ def day(sym, dt):
 
 def main():
     syms = [s.strip().upper() for s in (sys.argv[1] if len(sys.argv) > 1 else "USATECHIDXUSD,XAUUSD").split(",") if s.strip()]
-    years = int(sys.argv[2]) if len(sys.argv) > 2 else 3
+    years = float(sys.argv[2]) if len(sys.argv) > 2 else 3
     end = date.today() - timedelta(days=1)
-    start = end - timedelta(days=365 * years)
+    start = end - timedelta(days=int(365 * years))
     os.makedirs("data", exist_ok=True)
     for sym in syms:
         if sym not in SYMBOLS:
             print("Unknown symbol", sym); continue
         days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
-        with ThreadPoolExecutor(8) as ex:
-            results = list(ex.map(lambda d: (d, day(sym, d)), days))
+        days = [d for d in days if d.weekday() != 5]          # Saturdays have no data
+        t0 = time.time(); results = []
+        with ThreadPoolExecutor(16) as ex:
+            for k, res in enumerate(ex.map(lambda d: (d, day(sym, d)), days)):
+                results.append(res)
+                if k % 60 == 0:
+                    print(f"{sym}: {k}/{len(days)} days, {time.time()-t0:.0f}s, last {res[0]} rows {len(res[1])}", flush=True)
         by_year = {}
         for d, rows in results:
             by_year.setdefault(d.year, []).extend(rows)
