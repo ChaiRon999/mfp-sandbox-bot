@@ -64,6 +64,14 @@ VOLUME_MIN = {"GOLD": 1.5}
 NEAR_MISS = float(os.environ.get("NEAR_MISS", "") or 0.9)
 SIGNAL_MAX_AGE_MIN = 6
 TZ_IL = timezone(timedelta(hours=2))
+# Red-folder news: no trading from NEWS_BEFORE minutes before to NEWS_AFTER minutes after
+# a high-impact event (prop rule: 2 min). A 1-minute safety margin is added on each side,
+# because the bot checks once a minute. Calendar: ForexFactory weekly feed.
+NEWS_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+NEWS_BEFORE = float(os.environ.get("NEWS_BEFORE", "") or 2) + 1
+NEWS_AFTER = float(os.environ.get("NEWS_AFTER", "") or 2) + 1
+NEWS_CCY = [c.strip().upper() for c in (os.environ.get("NEWS_CURRENCIES", "") or "USD").split(",") if c.strip()]
+_news = {"t": 0, "events": None}
 
 
 def log(*a):
@@ -161,6 +169,39 @@ def losses_today(acc_id):
         if any(mk == p.get("market_id") and t and abs(o - t) < 180000 for mk, t in mine):
             n += 1
     return n
+
+
+def news_events():
+    """High-impact events this week (cached for an hour). Returns list of (ms, title, currency)."""
+    if _news["events"] is not None and time.time() - _news["t"] < 3600:
+        return _news["events"]
+    try:
+        req = urllib.request.Request(NEWS_URL, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            rows = json.load(r)
+        ev = []
+        for e in rows:
+            if str(e.get("impact", "")).lower() != "high" or str(e.get("country", "")).upper() not in NEWS_CCY:
+                continue
+            t = ts_ms(e.get("date"))
+            if t:
+                ev.append((t, e.get("title", "?"), e.get("country", "")))
+        _news.update(t=time.time(), events=sorted(ev))
+        log(f"News calendar: {len(ev)} red-folder {','.join(NEWS_CCY)} events this week.")
+    except Exception as e:
+        if _news["events"] is None:
+            log(f"WARNING: news calendar unavailable ({e}). Trading without the news block.")
+            _news.update(t=time.time() - 3000, events=[])
+    return _news["events"]
+
+
+def news_block():
+    """(title, event time) if we are inside a news window now, else None."""
+    now = time.time() * 1000
+    for t, title, ccy in news_events():
+        if t - NEWS_BEFORE * 60000 <= now <= t + NEWS_AFTER * 60000:
+            return f"{ccy} {title} at {datetime.fromtimestamp(t / 1000, TZ_IL).strftime('%H:%M')}"
+    return None
 
 
 def in_windows():
@@ -375,6 +416,10 @@ def main(first=True):
     orders = mfp("GET", f"/orders?account_id={acc_id}&status=working")["data"]
     history = None
     losses = None
+    blocked = news_block()
+    if blocked:
+        log(f"NEWS WINDOW ({blocked}): no new trades and no stop/close actions right now.")
+        return
     for name in ONLY:
         if name not in MARKETS:
             continue

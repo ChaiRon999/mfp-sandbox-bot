@@ -13,6 +13,7 @@ Repo variables (Settings -> Secrets and variables -> Actions -> Variables), all 
 - Gold: only setups with sequence volume >= 1.5x the 20-candle average
 - `LOCK_AT_R` / `LOCK_R` = BTC and Silver: at +1R move the stop to lock +0.5R (defaults 1.0 / 0.5)
 - `NEAR_MISS` = close if price got this share of the way to the target and missed (default 0.9; 1 = off)
+- `NEWS_BEFORE` / `NEWS_AFTER` = minutes around red-folder news with no trading (default 2 / 2, plus 1 minute margin); `NEWS_CURRENCIES` (default USD)
 - `MAX_LOSSES` = bot losses per day before it stops (default 2)
 
 Secret: `MFP_TEST_KEY` (an `fp_test_` sandbox key).

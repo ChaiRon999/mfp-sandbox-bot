@@ -32,5 +32,8 @@ jobs:
           LOCK_AT_R: ${{ vars.LOCK_AT_R || '' }}
           LOCK_R: ${{ vars.LOCK_R || '' }}
           NEAR_MISS: ${{ vars.NEAR_MISS || '' }}
+          NEWS_BEFORE: ${{ vars.NEWS_BEFORE || '' }}
+          NEWS_AFTER: ${{ vars.NEWS_AFTER || '' }}
+          NEWS_CURRENCIES: ${{ vars.NEWS_CURRENCIES || '' }}
           LOOP_MINUTES: ${{ github.event_name == 'schedule' && '62' || '0' }}
         run: python bot.py
