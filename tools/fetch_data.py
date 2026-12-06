@@ -51,6 +51,53 @@ def day(sym, dt):
     return rows
 
 
+HD_PAIRS = {"NSXUSD": "Nasdaq 100", "SPXUSD": "S&P 500", "XAUUSD": "Gold", "XAGUSD": "Silver"}
+
+
+def histdata(pair, years):
+    """HistData.com free 1-minute bars (EST, no DST). Saves data/HD_<PAIR>_<YEAR>_1m.csv.gz in UTC ms."""
+    import subprocess, zipfile, glob
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "histdata"], check=True)
+    from histdata import download_hist_data as dl
+    from histdata.api import Platform as P, TimeFrame as TF
+    os.makedirs("data", exist_ok=True)
+    os.makedirs("tmp_hd", exist_ok=True)
+    this_year = date.today().year
+    first = this_year - int(years + 0.999)
+    for y in range(first, this_year + 1):
+        files = []
+        months = [None] if y < this_year else list(range(1, date.today().month + 1))
+        for m in months:
+            try:
+                f = dl(year=str(y), month=m, pair=pair.lower(), platform=P.GENERIC_ASCII,
+                       time_frame=TF.ONE_MINUTE, output_directory="tmp_hd")
+                files.append(f)
+                print(f"HD {pair} {y}{'' if m is None else '-%02d' % m}: ok", flush=True)
+            except Exception as e:
+                print(f"HD {pair} {y}{'' if m is None else '-%02d' % m}: {type(e).__name__} {e}", flush=True)
+        rows = []
+        for f in files:
+            with zipfile.ZipFile(f) as z:
+                for name in z.namelist():
+                    if not name.endswith(".csv"):
+                        continue
+                    for line in z.read(name).decode().splitlines():
+                        p = line.split(";")
+                        if len(p) < 5:
+                            continue
+                        t = datetime.strptime(p[0], "%Y%m%d %H%M%S").replace(tzinfo=timezone(timedelta(hours=-5)))
+                        rows.append((int(t.timestamp() * 1000), float(p[1]), float(p[2]), float(p[3]), float(p[4]), 0))
+        if not rows:
+            continue
+        rows.sort()
+        path = f"data/HD_{pair}_{y}_1m.csv.gz"
+        with gzip.open(path, "wt") as g:
+            g.write("time,open,high,low,close,volume\n")
+            for r in rows:
+                g.write(f"{r[0]},{r[1]},{r[2]},{r[3]},{r[4]},{r[5]}\n")
+        print(f"HD {pair} {y}: {len(rows)} minutes, close sample {rows[len(rows)//2][4]}, saved {path}", flush=True)
+
+
 def main():
     syms = [s.strip().upper() for s in (sys.argv[1] if len(sys.argv) > 1 else "USATECHIDXUSD,XAUUSD").split(",") if s.strip()]
     years = float(sys.argv[2]) if len(sys.argv) > 2 else 3
@@ -58,6 +105,8 @@ def main():
     start = end - timedelta(days=int(365 * years))
     os.makedirs("data", exist_ok=True)
     for sym in syms:
+        if sym.startswith("HD:"):
+            histdata(sym[3:], years); continue
         if sym not in SYMBOLS:
             print("Unknown symbol", sym); continue
         days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
