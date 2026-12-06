@@ -18,3 +18,12 @@ Repo variables (Settings -> Secrets and variables -> Actions -> Variables), all 
 
 Secret: `MFP_TEST_KEY` (an `fp_test_` sandbox key).
 Strategy logic adapted from "Momentum Sequence Strategy [Herman]" (MPL 2.0).
+
+## Trend bot (API Sandbox 1) - `trend_bot.py`
+Trend continuation on NAS100, 1-minute chart: pullback that touches EMA50, takes out the 20-minute
+low/high and closes back with the trend. Stop 50 / target 150 points, max hold 240 minutes.
+Skips trades against the 15m trend, in quiet markets and at 04:00-06:00 Israel time.
+Strong setups (15m trend with the trade, or price far from the 15m EMA20) risk 2x.
+Workflow: `.github/workflows/trend.yml`. Repo variables (optional): `TC_DRY_RUN`, `TC_ACCOUNT_ID`,
+`TC_RISK_USD` (default 100), `TC_STRONG_MULT` (default 2), `TC_MAX_LOSSES` (default 3).
+(c) Chai.Ron_999

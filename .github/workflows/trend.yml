@@ -1,0 +1,30 @@
+name: MFP trend bot (Sandbox 1)
+
+on:
+  schedule:
+    - cron: "7 * * * *"        # GitHub starts it about hourly; each run watches ~1 hour
+  workflow_dispatch: {}
+
+concurrency:
+  group: mfp-trend
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run trend bot
+        env:
+          MFP_TEST_KEY: ${{ secrets.MFP_TEST_KEY }}
+          TC_DRY_RUN: ${{ vars.TC_DRY_RUN || 'false' }}
+          TC_ACCOUNT_ID: ${{ vars.TC_ACCOUNT_ID || '' }}
+          TC_RISK_USD: ${{ vars.TC_RISK_USD || '' }}
+          TC_STRONG_MULT: ${{ vars.TC_STRONG_MULT || '' }}
+          TC_MAX_LOSSES: ${{ vars.TC_MAX_LOSSES || '' }}
+          LOOP_MINUTES: ${{ github.event_name == 'schedule' && '62' || '3' }}
+        run: python trend_bot.py
