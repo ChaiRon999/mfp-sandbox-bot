@@ -1,5 +1,5 @@
 """
-MFP Sandbox Trend Bot - trend continuation on NAS100 (1-minute chart), with quality-based position size.
+MFP Sandbox Trend Bot (API Sandbox 3, FP-24778958) - trend continuation on NAS100 (1-minute chart), with quality-based position size.
 (c) Chai.Ron_999
 
 Setup (checked on every CLOSED 1-minute candle, Hyperliquid xyz:XYZ100 data):
@@ -21,7 +21,7 @@ Exits: stop 50 points, target 150 points, and a market close after 240 minutes i
 
 Safety:
   - Only an fp_test_ key on the SANDBOX host. A sandbox key cannot reach real accounts.
-  - Runs on API Sandbox 1 only. Refuses to run on API Sandbox 2 (that one belongs to the Momentum bot).
+  - Runs on API Sandbox 3 (FP-24778958) only. Refuses to run on API Sandbox 2 (that one belongs to the Momentum bot).
   - One position at a time, idempotency keys. No daily loss limit by default (set TC_MAX_LOSSES to add one).
   - Red-folder news: no new trades and no stop/close actions in the window (2 min + 1 min margin).
 """
@@ -34,6 +34,7 @@ from bot import log, mfp, candles, quote, ts_ms, num, news_block, TZ_IL
 DRY_RUN     = os.environ.get("TC_DRY_RUN", "false").strip().lower() != "false"
 ACCOUNT_ID  = os.environ.get("TC_ACCOUNT_ID", "").strip()
 SANDBOX2_ID = "jh7czv60bxgzd84yxyexrv8x2h8khr1f"
+ACCOUNT_REF = "FP-24778958"   # API Sandbox 3
 MARKET      = ("NAS100", "composite|XYZ100", "xyz:XYZ100")
 RISK_USD    = float(os.environ.get("TC_RISK_USD", "") or 100)     # $ lost on a normal trade's stop
 STRONG_MULT = float(os.environ.get("TC_STRONG_MULT", "") or 2)    # strong trades risk this many times more
@@ -62,10 +63,12 @@ def find_account():
     if ACCOUNT_ID:
         hit = [a for a in accs if a.get("id") == ACCOUNT_ID]
     else:
-        hit = [a for a in accs if re.search(r"sandbox\s*1\b", str(a.get("name", "")), re.I)]
+        # API Sandbox 3 (account number FP-24778958): match the number in any field, else the name
+        hit = [a for a in accs if ACCOUNT_REF in [str(v) for v in a.values()]] or \
+              [a for a in accs if re.search(r"sandbox\s*3\b", str(a.get("name", "")), re.I)]
     if len(hit) != 1:
         names = ", ".join(f"{a.get('name')} ({a.get('id')})" for a in accs)
-        raise SystemExit(f"Sandbox 1 account not found (or more than one match). Accounts for this key: {names}. "
+        raise SystemExit(f"Sandbox 3 account ({ACCOUNT_REF}) not found (or more than one match). Accounts for this key: {names}. "
                          f"Set repo variable TC_ACCOUNT_ID to the right id.")
     if hit[0].get("id") == SANDBOX2_ID:
         raise SystemExit("Refusing: this account is API Sandbox 2, which belongs to the Momentum bot.")

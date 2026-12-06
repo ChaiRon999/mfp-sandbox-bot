@@ -19,7 +19,7 @@ Repo variables (Settings -> Secrets and variables -> Actions -> Variables), all 
 Secret: `MFP_TEST_KEY` (an `fp_test_` sandbox key).
 Strategy logic adapted from "Momentum Sequence Strategy [Herman]" (MPL 2.0).
 
-## Trend bot (API Sandbox 1) - `trend_bot.py`
+## Trend bot (API Sandbox 3, FP-24778958) - `trend_bot.py`
 Trend continuation on NAS100, 1-minute chart: pullback that touches EMA50, takes out the 20-minute
 low/high and closes back with the trend. Stop 50 / target 150 points, max hold 240 minutes.
 Skips trades against the 15m trend, in quiet markets and at 04:00-06:00 Israel time.
