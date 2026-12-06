@@ -10,6 +10,7 @@
 // Skipped: 15m trend against the trade, quiet market, 04:00-06:00 Israel time.
 // STRONG (2x size): 15m trend with the trade, or price far from the 15m EMA20 on the right side.
 // Exit: stop 50 points, target 150 points, close after 240 minutes. One trade at a time, like the bot.
+// Second signal: Wyckoff upthrust SHORT in a down trend after a correction (purple label), 1x, same exits.
 // Not included: the red-folder news rule (the bot skips 2 minutes before/after; the indicator does not know the calendar).
 
 //@version=6
@@ -23,6 +24,7 @@ strongMult  = input.float(2.0,   "Strong trade size (x)", minval = 1, step = 0.5
 riskUsd     = input.float(100.0, "Risk of a normal trade ($)", minval = 1, group = "Trade")
 costBps     = input.float(1.0,   "Cost per side (bps)", minval = 0, step = 0.25, group = "Trade")
 useFilters  = input.bool(true,   "Skip bad trades (15m against / quiet / 04-06 IL)", group = "Filters")
+useWyckoff  = input.bool(true,   "Second signal: Wyckoff upthrust SHORT", group = "Filters")
 showSkipped = input.bool(true,   "Show skipped setups (gray)", group = "Display")
 showEmas    = input.bool(true,   "Show EMA20 / EMA50", group = "Display")
 showLines   = input.bool(true,   "Show stop / target lines", group = "Display")
@@ -55,6 +57,24 @@ skipHour    = hourIL >= 4 and hourIL < 6
 skip        = useFilters and (skipAgainst or skipQuiet or skipHour)
 strong      = htf >= 0.001 * close or above >= 0.005 * close
 
+// ───── Second signal: Wyckoff upthrust SHORT in a down trend after a correction (same as the bot) ─────
+ema200  = ta.ema(close, 200)
+wyHigh  = ta.highest(high, 60)[20]            // range = the 60 minutes from 80 to 20 minutes ago
+wyLow   = ta.lowest(low, 60)[20]
+wyHt    = wyHigh - wyLow
+wyAvgR  = ta.sma(ta.tr(true), 30)
+wyPrior = ta.lowest(low, 120)[80]             // low of the 2 hours before the range
+wyUp    = ta.highest(high, 21)                 // highest point of the last 20 minutes (the upthrust)
+wyMid   = (wyHigh + wyLow) / 2
+wyTrend = emaSlow < ema200 and emaSlow[80] < ema200[80] and e15 - e15old < 0
+wyShort = useWyckoff and wyTrend and wyPrior <= wyLow - 0.5 * wyHt and wyHt >= 4 * wyAvgR and wyHt <= 12 * wyAvgR and
+  wyUp > wyHigh + 0.05 * wyHt and wyUp - wyHigh <= 0.5 * wyHt and close < wyMid and close[1] >= wyMid and close < open
+
+mainOk   = side != 0 and not skip
+isWy     = side == 0 and wyShort            // like the bot: only when there is no main setup on this candle
+entSide  = mainOk ? side : isWy ? -1 : 0
+entStrong = mainOk and strong
+
 plot(showEmas ? emaFast : na, "EMA20", color.new(color.orange, 20), 1)
 plot(showEmas ? emaSlow : na, "EMA50", color.new(color.aqua, 0), 2)
 
@@ -77,6 +97,9 @@ var float peakR = 0.0
 var float maxDD = 0.0
 var int   nStrong = 0
 var float strongR = 0.0
+var bool  tWy    = false
+var int   nWy    = 0
+var float wyR    = 0.0
 
 if tSide != 0 and bar_index > tBar
     hitStop = tSide == 1 ? low <= tStop : high >= tStop
@@ -103,6 +126,9 @@ if tSide != 0 and bar_index > tBar
         if tMult > 1
             nStrong += 1
             strongR += sized
+        if tWy
+            nWy += 1
+            wyR += sized
         peakR := math.max(peakR, totR)
         maxDD := math.max(maxDD, peakR - totR)
         if showLines
@@ -116,28 +142,33 @@ if tSide != 0 and bar_index > tBar
 goLong      = false
 goShort     = false
 goStrong    = false
-if side != 0 and tSide == 0 and not skip
-    tSide  := side
+goWy        = false
+if entSide != 0 and tSide == 0
+    side_  = entSide
+    tSide  := side_
     tEntry := close
-    tStop  := close - side * stopPts
-    tTgt   := close + side * tgtPts
+    tStop  := close - side_ * stopPts
+    tTgt   := close + side_ * tgtPts
     tTime  := time_close
     tBar   := bar_index
-    tMult  := strong ? strongMult : 1.0
-    goLong   := side == 1
-    goShort  := side == -1
-    goStrong := strong
-    txt = (side == 1 ? "BUY " : "SELL ") + (strong ? str.tostring(strongMult, "#.#") + "x STRONG" : "1x")
-    label.new(bar_index, side == 1 ? low : high, txt, style = side == 1 ? label.style_label_up : label.style_label_down,
+    tMult  := entStrong ? strongMult : 1.0
+    tWy    := isWy
+    goLong   := side_ == 1
+    goShort  := side_ == -1
+    goStrong := entStrong
+    goWy     := isWy
+    txt = isWy ? "SELL WYCKOFF 1x" : (side_ == 1 ? "BUY " : "SELL ") + (entStrong ? str.tostring(strongMult, "#.#") + "x STRONG" : "1x")
+    label.new(bar_index, side_ == 1 ? low : high, txt, style = side_ == 1 ? label.style_label_up : label.style_label_down,
               size = size.small, textcolor = color.white,
-              color = side == 1 ? (strong ? color.new(#00b050, 0) : color.new(#00b050, 45)) : (strong ? color.new(#e53935, 0) : color.new(#e53935, 45)),
+              color = isWy ? color.new(#8e24aa, 0) : side_ == 1 ? (entStrong ? color.new(#00b050, 0) : color.new(#00b050, 45)) : (entStrong ? color.new(#e53935, 0) : color.new(#e53935, 45)),
               tooltip = "Entry " + str.tostring(close, format.mintick) + "\nStop " + str.tostring(tStop, format.mintick) +
                           "\nTarget " + str.tostring(tTgt, format.mintick) + "\nRisk $" + str.tostring(riskUsd * tMult, "#") +
-                          "\n15m trend " + str.tostring(htf, "#.#") + " pts/1h, " + str.tostring(above, "#.#") + " pts from 15m EMA20")
+                          (isWy ? "\nWyckoff: range " + str.tostring(wyLow, "#") + "-" + str.tostring(wyHigh, "#") + ", upthrust " + str.tostring(wyUp, "#") :
+                          "\n15m trend " + str.tostring(htf, "#.#") + " pts/1h, " + str.tostring(above, "#.#") + " pts from 15m EMA20"))
     if showLines
         lStop := line.new(bar_index, tStop, bar_index + 5, tStop, color = color.new(color.red, 0), style = line.style_dashed)
         lTgt  := line.new(bar_index, tTgt, bar_index + 5, tTgt, color = color.new(color.green, 0), style = line.style_dashed)
-else if side != 0 and skip and showSkipped
+else if side != 0 and skip and showSkipped and not isWy
     why = skipAgainst ? "15m against" : skipQuiet ? "quiet" : "04-06 IL"
     label.new(bar_index, side == 1 ? low : high, "skip: " + why, style = side == 1 ? label.style_label_up : label.style_label_down,
               size = size.tiny, color = color.new(color.gray, 60), textcolor = color.white)
@@ -148,7 +179,7 @@ if tSide != 0 and showLines
     line.set_x2(lTgt, bar_index + 1)
 
 // ───── Results table ─────
-var table tb = table.new(position.top_right, 2, 9, bgcolor = color.new(color.black, 20), border_width = 1)
+var table tb = table.new(position.top_right, 2, 10, bgcolor = color.new(color.black, 20), border_width = 1)
 if showTable and barstate.islast
     n = nWin + nLoss + nTime
     table.cell(tb, 0, 0, "TC Bot results", text_color = color.white)
@@ -167,11 +198,14 @@ if showTable and barstate.islast
     table.cell(tb, 1, 6, str.tostring(maxDD, "#.#") + "R = $" + str.tostring(maxDD * riskUsd, "#"), text_color = color.white)
     table.cell(tb, 0, 7, "Strong trades", text_color = color.white)
     table.cell(tb, 1, 7, str.tostring(nStrong) + " (" + str.tostring(strongR, "#.#") + "R)", text_color = color.white)
-    table.cell(tb, 0, 8, "Open trade", text_color = color.white)
-    table.cell(tb, 1, 8, tSide == 0 ? "none" : (tSide == 1 ? "LONG" : "SHORT") + " @ " + str.tostring(tEntry, format.mintick), text_color = color.white)
+    table.cell(tb, 0, 8, "Wyckoff shorts", text_color = color.white)
+    table.cell(tb, 1, 8, str.tostring(nWy) + " (" + str.tostring(wyR, "#.#") + "R)", text_color = color.white)
+    table.cell(tb, 0, 9, "Open trade", text_color = color.white)
+    table.cell(tb, 1, 9, tSide == 0 ? "none" : (tSide == 1 ? "LONG" : "SHORT") + " @ " + str.tostring(tEntry, format.mintick), text_color = color.white)
 
 // ───── Alerts ─────
+alertcondition(goWy, "TC Bot SELL WYCKOFF", "TC Bot: SELL WYCKOFF upthrust (1x) on {{ticker}} at {{close}}")
 alertcondition(goLong and not goStrong,  "TC Bot BUY 1x",     "TC Bot: BUY (normal size) on {{ticker}} at {{close}}")
 alertcondition(goLong and goStrong,      "TC Bot BUY STRONG", "TC Bot: BUY STRONG (2x) on {{ticker}} at {{close}}")
-alertcondition(goShort and not goStrong, "TC Bot SELL 1x",    "TC Bot: SELL (normal size) on {{ticker}} at {{close}}")
+alertcondition(goShort and not goStrong and not goWy, "TC Bot SELL 1x",    "TC Bot: SELL (normal size) on {{ticker}} at {{close}}")
 alertcondition(goShort and goStrong,     "TC Bot SELL STRONG","TC Bot: SELL STRONG (2x) on {{ticker}} at {{close}}")
