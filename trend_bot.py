@@ -22,7 +22,7 @@ Exits: stop 50 points, target 150 points, and a market close after 240 minutes i
 Safety:
   - Only an fp_test_ key on the SANDBOX host. A sandbox key cannot reach real accounts.
   - Runs on API Sandbox 1 only. Refuses to run on API Sandbox 2 (that one belongs to the Momentum bot).
-  - One position at a time, stops for the day after MAX_LOSSES bot losses, idempotency keys.
+  - One position at a time, idempotency keys. No daily loss limit by default (set TC_MAX_LOSSES to add one).
   - Red-folder news: no new trades and no stop/close actions in the window (2 min + 1 min margin).
 """
 import os, re, sys, time
@@ -38,7 +38,7 @@ MARKET      = ("NAS100", "composite|XYZ100", "xyz:XYZ100")
 RISK_USD    = float(os.environ.get("TC_RISK_USD", "") or 100)     # $ lost on a normal trade's stop
 STRONG_MULT = float(os.environ.get("TC_STRONG_MULT", "") or 2)    # strong trades risk this many times more
 STOP_PTS, TARGET_PTS, MAX_HOLD_MIN = 50.0, 150.0, 240
-MAX_LOSSES  = int(os.environ.get("TC_MAX_LOSSES", "") or 3)
+MAX_LOSSES  = int(os.environ.get("TC_MAX_LOSSES", "") or 0)   # 0 = no daily limit (test mode: see the real win rate)
 MAX_NOTIONAL = 150000.0
 MAX_LEV     = 10
 EMA_SLOW, EMA_FAST, SLOPE_BARS, SWEEP_BARS, MIN_WICK = 50, 20, 30, 20, 0.5
@@ -207,8 +207,8 @@ def main(first):
     sig = signal()
     if not sig:
         return
-    losses = bot_losses_today(acc_id)
-    if losses >= MAX_LOSSES:
+    losses = bot_losses_today(acc_id) if MAX_LOSSES > 0 else 0
+    if MAX_LOSSES > 0 and losses >= MAX_LOSSES:
         log(f"[NAS100] Setup found, but {losses} bot losses today. No new trades until tomorrow.")
         return
     enter(acc_id, sig, {m.get("market_id"): m for m in mfp("GET", "/markets")["data"]})

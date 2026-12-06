@@ -25,5 +25,5 @@ low/high and closes back with the trend. Stop 50 / target 150 points, max hold 2
 Skips trades against the 15m trend, in quiet markets and at 04:00-06:00 Israel time.
 Strong setups (15m trend with the trade, or price far from the 15m EMA20) risk 2x.
 Workflow: `.github/workflows/trend.yml`. Repo variables (optional): `TC_DRY_RUN`, `TC_ACCOUNT_ID`,
-`TC_RISK_USD` (default 100), `TC_STRONG_MULT` (default 2), `TC_MAX_LOSSES` (default 3).
+`TC_RISK_USD` (default 100), `TC_STRONG_MULT` (default 2), `TC_MAX_LOSSES` (default 0 = no daily limit).
 (c) Chai.Ron_999
