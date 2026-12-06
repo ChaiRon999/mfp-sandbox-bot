@@ -1,0 +1,177 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © Chai.Ron_999
+//
+// Trend Continuation Bot - the exact rules of the MFP Sandbox 1 trend bot (trend_bot.py), drawn on the chart.
+// Use it on a 1-minute NAS100 chart (XYZ100USDC.P to match MFP exactly, or NQ/MNQ).
+//
+// LONG : trend up (EMA20 above EMA50, EMA50 higher than 30 minutes ago). The candle touches EMA50,
+//        takes out the lowest low of the previous 20 minutes, closes back above EMA50 as a green candle,
+//        and its lower wick is at least half of the candle. SHORT is the mirror image.
+// Skipped: 15m trend against the trade, quiet market, 04:00-06:00 Israel time.
+// STRONG (2x size): 15m trend with the trade, or price far from the 15m EMA20 on the right side.
+// Exit: stop 50 points, target 150 points, close after 240 minutes. One trade at a time, like the bot.
+// Not included: the red-folder news rule (the bot skips 2 minutes before/after; the indicator does not know the calendar).
+
+//@version=6
+indicator("Trend Continuation Bot [Chai.Ron_999]", shorttitle = "TC Bot", overlay = true, max_labels_count = 500, max_lines_count = 500)
+
+// ───── Inputs ─────
+stopPts     = input.float(50.0,  "Stop (points)", minval = 1, group = "Trade")
+tgtPts      = input.float(150.0, "Target (points)", minval = 1, group = "Trade")
+maxHold     = input.int(240,     "Max hold (minutes)", minval = 1, group = "Trade")
+strongMult  = input.float(2.0,   "Strong trade size (x)", minval = 1, step = 0.5, group = "Trade")
+riskUsd     = input.float(100.0, "Risk of a normal trade ($)", minval = 1, group = "Trade")
+costBps     = input.float(1.0,   "Cost per side (bps)", minval = 0, step = 0.25, group = "Trade")
+useFilters  = input.bool(true,   "Skip bad trades (15m against / quiet / 04-06 IL)", group = "Filters")
+showSkipped = input.bool(true,   "Show skipped setups (gray)", group = "Display")
+showEmas    = input.bool(true,   "Show EMA20 / EMA50", group = "Display")
+showLines   = input.bool(true,   "Show stop / target lines", group = "Display")
+showTable   = input.bool(true,   "Show results table", group = "Display")
+
+// ───── Setup (same numbers as the bot) ─────
+emaSlow  = ta.ema(close, 50)
+emaFast  = ta.ema(close, 20)
+slope    = emaSlow - emaSlow[30]
+upTrend  = emaFast > emaSlow and slope > 0
+dnTrend  = emaFast < emaSlow and slope < 0
+lowPrev  = ta.lowest(low, 20)[1]
+highPrev = ta.highest(high, 20)[1]
+rng      = math.max(high - low, syminfo.mintick)
+
+longSetup  = upTrend and low <= emaSlow and low < lowPrev and close > emaSlow and close > open and (math.min(open, close) - low) / rng >= 0.5
+shortSetup = dnTrend and high >= emaSlow and high > highPrev and close < emaSlow and close < open and (high - math.max(open, close)) / rng >= 0.5
+side = longSetup ? 1 : shortSetup ? -1 : 0
+
+// 15-minute EMA20 from COMPLETED 15m candles only (no repaint)
+[e15, e15old] = request.security(syminfo.tickerid, "15", [ta.ema(close, 20)[1], ta.ema(close, 20)[5]], lookahead = barmerge.lookahead_on)
+htf    = (e15 - e15old) * side          // 1-hour change of the 15m EMA20, in the trade's direction
+above  = (close - e15) * side           // distance from the 15m EMA20, on the trade's side
+volRel = ta.sma(ta.tr(true), 30) / close
+hourIL = hour(time, "Asia/Jerusalem")
+
+skipAgainst = htf < -0.001 * close
+skipQuiet   = volRel < 0.000235
+skipHour    = hourIL >= 4 and hourIL < 6
+skip        = useFilters and (skipAgainst or skipQuiet or skipHour)
+strong      = htf >= 0.001 * close or above >= 0.005 * close
+
+plot(showEmas ? emaFast : na, "EMA20", color.new(color.orange, 20), 1)
+plot(showEmas ? emaSlow : na, "EMA50", color.new(color.aqua, 0), 2)
+
+// ───── Trade simulation (one at a time, like the bot) ─────
+var int   tSide  = 0
+var float tEntry = na
+var float tStop  = na
+var float tTgt   = na
+var int   tTime  = na
+var int   tBar   = na
+var float tMult  = 1.0
+var line  lStop  = na
+var line  lTgt   = na
+
+var int   nWin  = 0
+var int   nLoss = 0
+var int   nTime = 0
+var float totR  = 0.0
+var float peakR = 0.0
+var float maxDD = 0.0
+var int   nStrong = 0
+var float strongR = 0.0
+
+if tSide != 0 and bar_index > tBar
+    hitStop = tSide == 1 ? low <= tStop : high >= tStop
+    hitTgt  = tSide == 1 ? high >= tTgt : low <= tTgt
+    timeUp  = (time_close - tTime) / 60000 >= maxHold
+    float r = na
+    string how = ""
+    if hitStop                          // if both are touched in the same candle, count the stop (conservative)
+        r := -1.0
+        how := "stop"
+        nLoss += 1
+    else if hitTgt
+        r := tgtPts / stopPts
+        how := "target"
+        nWin += 1
+    else if timeUp
+        r := (close - tEntry) * tSide / stopPts
+        how := "time"
+        nTime += 1
+    if not na(r)
+        r := r - 2 * costBps / 10000 * tEntry / stopPts
+        sized = r * tMult
+        totR += sized
+        if tMult > 1
+            nStrong += 1
+            strongR += sized
+        peakR := math.max(peakR, totR)
+        maxDD := math.max(maxDD, peakR - totR)
+        if showLines
+            line.set_x2(lStop, bar_index)
+            line.set_x2(lTgt, bar_index)
+        label.new(bar_index, tSide == 1 ? high : low, (sized >= 0 ? "+" : "") + str.tostring(sized, "#.##") + "R " + how,
+                  style = tSide == 1 ? label.style_label_down : label.style_label_up, size = size.tiny,
+                  color = sized >= 0 ? color.new(color.green, 30) : color.new(color.red, 30), textcolor = color.white)
+        tSide := 0
+
+goLong      = false
+goShort     = false
+goStrong    = false
+if side != 0 and tSide == 0 and not skip
+    tSide  := side
+    tEntry := close
+    tStop  := close - side * stopPts
+    tTgt   := close + side * tgtPts
+    tTime  := time_close
+    tBar   := bar_index
+    tMult  := strong ? strongMult : 1.0
+    goLong   := side == 1
+    goShort  := side == -1
+    goStrong := strong
+    txt = (side == 1 ? "BUY " : "SELL ") + (strong ? str.tostring(strongMult, "#.#") + "x STRONG" : "1x")
+    label.new(bar_index, side == 1 ? low : high, txt, style = side == 1 ? label.style_label_up : label.style_label_down,
+              size = size.small, textcolor = color.white,
+              color = side == 1 ? (strong ? color.new(#00b050, 0) : color.new(#00b050, 45)) : (strong ? color.new(#e53935, 0) : color.new(#e53935, 45)),
+              tooltip = "Entry " + str.tostring(close, format.mintick) + "\nStop " + str.tostring(tStop, format.mintick) +
+                          "\nTarget " + str.tostring(tTgt, format.mintick) + "\nRisk $" + str.tostring(riskUsd * tMult, "#") +
+                          "\n15m trend " + str.tostring(htf, "#.#") + " pts/1h, " + str.tostring(above, "#.#") + " pts from 15m EMA20")
+    if showLines
+        lStop := line.new(bar_index, tStop, bar_index + 5, tStop, color = color.new(color.red, 0), style = line.style_dashed)
+        lTgt  := line.new(bar_index, tTgt, bar_index + 5, tTgt, color = color.new(color.green, 0), style = line.style_dashed)
+else if side != 0 and skip and showSkipped
+    why = skipAgainst ? "15m against" : skipQuiet ? "quiet" : "04-06 IL"
+    label.new(bar_index, side == 1 ? low : high, "skip: " + why, style = side == 1 ? label.style_label_up : label.style_label_down,
+              size = size.tiny, color = color.new(color.gray, 60), textcolor = color.white)
+
+// keep the open trade's lines growing
+if tSide != 0 and showLines
+    line.set_x2(lStop, bar_index + 1)
+    line.set_x2(lTgt, bar_index + 1)
+
+// ───── Results table ─────
+var table tb = table.new(position.top_right, 2, 9, bgcolor = color.new(color.black, 20), border_width = 1)
+if showTable and barstate.islast
+    n = nWin + nLoss + nTime
+    table.cell(tb, 0, 0, "TC Bot results", text_color = color.white)
+    table.cell(tb, 1, 0, timeframe.period == "1" ? "1m ✓" : "use 1m!", text_color = timeframe.period == "1" ? color.lime : color.orange)
+    table.cell(tb, 0, 1, "Trades", text_color = color.white)
+    table.cell(tb, 1, 1, str.tostring(n), text_color = color.white)
+    table.cell(tb, 0, 2, "Target / Stop / Time", text_color = color.white)
+    table.cell(tb, 1, 2, str.tostring(nWin) + " / " + str.tostring(nLoss) + " / " + str.tostring(nTime), text_color = color.white)
+    table.cell(tb, 0, 3, "Hit target", text_color = color.white)
+    table.cell(tb, 1, 3, n > 0 ? str.tostring(100.0 * nWin / n, "#") + "%" : "-", text_color = color.white)
+    table.cell(tb, 0, 4, "Total (sized)", text_color = color.white)
+    table.cell(tb, 1, 4, str.tostring(totR, "#.#") + "R = $" + str.tostring(totR * riskUsd, "#"), text_color = totR >= 0 ? color.lime : color.red)
+    table.cell(tb, 0, 5, "Average per trade", text_color = color.white)
+    table.cell(tb, 1, 5, n > 0 ? str.tostring(totR / n, "#.###") + "R" : "-", text_color = color.white)
+    table.cell(tb, 0, 6, "Worst drawdown", text_color = color.white)
+    table.cell(tb, 1, 6, str.tostring(maxDD, "#.#") + "R = $" + str.tostring(maxDD * riskUsd, "#"), text_color = color.white)
+    table.cell(tb, 0, 7, "Strong trades", text_color = color.white)
+    table.cell(tb, 1, 7, str.tostring(nStrong) + " (" + str.tostring(strongR, "#.#") + "R)", text_color = color.white)
+    table.cell(tb, 0, 8, "Open trade", text_color = color.white)
+    table.cell(tb, 1, 8, tSide == 0 ? "none" : (tSide == 1 ? "LONG" : "SHORT") + " @ " + str.tostring(tEntry, format.mintick), text_color = color.white)
+
+// ───── Alerts ─────
+alertcondition(goLong and not goStrong,  "TC Bot BUY 1x",     "TC Bot: BUY (normal size) on {{ticker}} at {{close}}")
+alertcondition(goLong and goStrong,      "TC Bot BUY STRONG", "TC Bot: BUY STRONG (2x) on {{ticker}} at {{close}}")
+alertcondition(goShort and not goStrong, "TC Bot SELL 1x",    "TC Bot: SELL (normal size) on {{ticker}} at {{close}}")
+alertcondition(goShort and goStrong,     "TC Bot SELL STRONG","TC Bot: SELL STRONG (2x) on {{ticker}} at {{close}}")
