@@ -72,6 +72,16 @@ NEWS_BEFORE = float(os.environ.get("NEWS_BEFORE", "") or 2) + 1
 NEWS_AFTER = float(os.environ.get("NEWS_AFTER", "") or 2) + 1
 NEWS_CCY = [c.strip().upper() for c in (os.environ.get("NEWS_CURRENCIES", "") or "USD").split(",") if c.strip()]
 _news = {"t": 0, "events": None}
+# MFP GET rate limits (enforced from 2026-12-10 05:00 UTC): sandbox 60 GET / rolling hour per MFP account,
+# SHARED by all bots and keys. POST/PUT/PATCH/DELETE (orders, closes, stop moves) are not counted.
+# Each bot gets its own slice of that budget (GET_BUDGET per hour) and caches GET results.
+GET_BUDGET = int(os.environ.get("GET_BUDGET", "") or 28)
+_get_times, _cache, _warned = [], {}, set()
+_rl = {"until": 0.0}
+
+
+class RateLimited(Exception):
+    pass
 
 
 def log(*a):
@@ -79,6 +89,15 @@ def log(*a):
 
 
 def mfp(method, path, body=None, idem=None):
+    if method == "GET":
+        now = time.time()
+        if now < _rl["until"]:
+            raise RateLimited(f"MFP asked us to wait ({_rl['until'] - now:.0f}s left)")
+        while _get_times and now - _get_times[0] > 3600:
+            _get_times.pop(0)
+        if len(_get_times) >= GET_BUDGET:
+            raise RateLimited(f"own GET budget reached ({GET_BUDGET}/hour)")
+        _get_times.append(now)
     req = urllib.request.Request(API + path, method=method)
     req.add_header("Authorization", "Bearer " + KEY)
     req.add_header("Content-Type", "application/json")
@@ -87,10 +106,55 @@ def mfp(method, path, body=None, idem=None):
     data = json.dumps(body).encode() if body is not None else None
     try:
         with urllib.request.urlopen(req, data=data, timeout=30) as r:
+            warn = r.headers.get("X-RateLimit-Warning")
+            base = path.split("?")[0]
+            if warn and base not in _warned:
+                _warned.add(base)
+                log(f"MFP rate-limit WARNING on GET {base}: {warn}")
             return json.load(r)
     except urllib.error.HTTPError as e:
+        if e.code == 429:
+            ra = e.headers.get("Retry-After") or "60"
+            try:
+                secs = float(ra)
+            except ValueError:
+                secs = 60.0
+            _rl["until"] = time.time() + secs + 1
+            log(f"MFP {method} {path.split('?')[0]} -> 429 rate limited. Waiting {secs:.0f}s before any GET.")
+            raise RateLimited("429")
         log(f"MFP {method} {path} -> HTTP {e.code}: {e.read().decode(errors='replace')[:600]}")
         raise
+
+
+def get_cached(path, ttl):
+    """GET with a cache: re-uses the last answer for `ttl` seconds. If rate-limited, returns the stale copy."""
+    now, hit = time.time(), _cache.get(path)
+    if hit and now - hit[0] < ttl:
+        return hit[1]
+    try:
+        d = mfp("GET", path)["data"]
+    except RateLimited:
+        if hit:
+            return hit[1]
+        raise
+    _cache[path] = (now, d)
+    return d
+
+
+def cache_age(path):
+    hit = _cache.get(path)
+    return time.time() - hit[0] if hit else 1e9
+
+
+def invalidate(prefix):
+    for k in list(_cache):
+        if k.startswith(prefix):
+            del _cache[k]
+
+
+def hl_price(coin):
+    c, last = candles(coin, "1m", 3)
+    return last
 
 
 def q(market_id):
@@ -140,7 +204,7 @@ def ts_ms(v):
 def bot_orders(acc_id):
     """Orders this bot sent (client_order_id starts with 'bb-'): list of (market_id, created ms)."""
     try:
-        rows = mfp("GET", f"/orders?account_id={acc_id}&limit=100")["data"]
+        rows = get_cached(f"/orders?account_id={acc_id}&limit=100", 900)
     except Exception:
         return []
     out = []
@@ -158,7 +222,7 @@ def losses_today(acc_id):
     if not mine:
         return 0
     try:
-        closed = mfp("GET", f"/positions?account_id={acc_id}&status=closed&limit=50")["data"]
+        closed = get_cached(f"/positions?account_id={acc_id}&status=closed&limit=50", 900)
     except Exception:
         return 0
     n = 0
@@ -291,7 +355,14 @@ def near_miss(name, pos, entry, price, tgt_px, hl_coin):
 def manage(name, pos, orders, history, acc_id, hl_coin):
     long_side = pos["side"] == "long"
     entry, size = float(pos["entry_price"]), float(pos["size"])
-    price = quote(pos["market_id"], "sell" if long_side else "buy", size)
+    hl_now = hl_price(hl_coin)
+    okey = "off-" + pos["id"]
+    if okey not in _cache or time.time() - _cache[okey][0] > 1800:
+        try:
+            _cache[okey] = (time.time(), quote(pos["market_id"], "sell" if long_side else "buy", size) - hl_now)
+        except RateLimited:
+            _cache.setdefault(okey, (0, 0.0))
+    price = hl_now + _cache[okey][1]          # MFP price estimated from the free Hyperliquid feed
     mine, stop, tgt = exits(pos, orders, price)
     pnl = ((price - entry) if long_side else (entry - price)) * size
     log(f"[{name}] OPEN {pos['side']} {size} @ {entry:.2f} | now {price:.2f} | P/L ${pnl:+.0f} | "
@@ -306,6 +377,7 @@ def manage(name, pos, orders, history, acc_id, hl_coin):
         idem = f"near-{pos['id']}"[:128]
         mfp("POST", f"/positions/{pos['id']}/close", {"type": "market", "client_order_id": idem}, idem=idem)
         log(f"[{name}] Position closed.")
+        invalidate("/positions")
         return
     gain = (price - entry) if long_side else (entry - price)
     stop_at_be = (stop[1] >= entry) if long_side else (stop[1] <= entry)
@@ -319,7 +391,7 @@ def manage(name, pos, orders, history, acc_id, hl_coin):
             return
         if gain < PARTIAL_AT[name] * entry:
             return
-        m = mfp("GET", "/markets")["data"]
+        m = get_cached("/markets", 3600)
         step = next((float(x.get("size_step") or 0.001) for x in m if x.get("market_id") == pos["market_id"]), 0.001)
         half = round(int((size / 2) / step) * step, 6)
         if half <= 0:
@@ -332,12 +404,13 @@ def manage(name, pos, orders, history, acc_id, hl_coin):
         mfp("POST", f"/positions/{pos['id']}/close", {"type": "market", "size": half, "client_order_id": idem}, idem=idem)
         log(f"[{name}] Half closed.")
         time.sleep(2)
-        fresh = [p for p in mfp("GET", f"/positions?account_id={acc_id}")["data"] if p.get("id") == pos["id"]]
+        invalidate("/positions"); invalidate("/orders")
+        fresh = [p for p in get_cached(f"/positions?account_id={acc_id}", 0) if p.get("id") == pos["id"]]
         if not fresh:
             return
         pos = fresh[0]
         size = float(pos["size"])
-        orders = mfp("GET", f"/orders?account_id={acc_id}&status=working")["data"]
+        orders = get_cached(f"/orders?account_id={acc_id}&status=working", 0)
         mine, stop, tgt = exits(pos, orders, price)
         if stop:
             move_stop(name, pos, mine, stop, round(entry, 2), size, "after half -> break-even")
@@ -372,6 +445,15 @@ def try_entry(name, mk, acc_id, hl_coin, size_step, min_size, max_lev):
     if age > SIGNAL_MAX_AGE_MIN:
         log(f"[{name}] Setup is {age:.0f} min old. Skipped.")
         return
+    # Only now (a real setup) spend GET requests: fresh position check + today's losses.
+    pos_path = f"/positions?account_id={acc_id}"
+    if any(p.get("market_id") == mk and str(p.get("status", "open")) == "open" for p in get_cached(pos_path, 60)):
+        log(f"[{name}] Setup found, but a position is already open on this market.")
+        return
+    losses = losses_today(acc_id)
+    if losses >= MAX_LOSSES:
+        log(f"[{name}] Setup found, but {losses} bot losses today. No new trades until tomorrow.")
+        return
     long_side = sig["side"] == "buy"
     probe = round(max(min_size, size_step), 6)
     entry = quote(mk, sig["side"], probe)
@@ -399,27 +481,31 @@ def try_entry(name, mk, acc_id, hl_coin, size_step, min_size, max_lev):
             "take_profit_price": round(target, 2), "client_order_id": idem}
     o = mfp("POST", "/orders", body, idem=idem).get("data", {})
     log(f"[{name}] ORDER SENT id={o.get('id')} status={o.get('status')} fill={o.get('fill_price')}")
+    invalidate("/positions"); invalidate("/orders")
 
 
 def main(first=True):
     if not KEY.startswith("fp_test_"):
         raise SystemExit("MFP_TEST_KEY missing or not a sandbox (fp_test_) key. Refusing to run.")
-    accs = [a for a in mfp("GET", "/accounts")["data"] if a.get("id") == ACCOUNT_ID]
+    accs = [a for a in get_cached("/accounts", 3600) if a.get("id") == ACCOUNT_ID]
     if not accs:
         raise SystemExit(f"Sandbox account {ACCOUNT_ID} not found for this key.")
     acc_id = ACCOUNT_ID
     if first:
         log(f"Start | Momentum Sequence {TF} N={FOLLOWING} TP={TP_R}R lock +{LOCK_R}R at +{LOCK_AT_R}R risk=${RISK_USD:.0f} | DRY_RUN={DRY_RUN} | markets={','.join(ONLY)}")
         log(f"Account {acc_id} | {accs[0].get('name')} | balance {accs[0].get('balance')}")
-    info = {m.get("market_id"): m for m in mfp("GET", "/markets")["data"]}
-    positions = mfp("GET", f"/positions?account_id={acc_id}")["data"]
-    orders = mfp("GET", f"/orders?account_id={acc_id}&status=working")["data"]
-    history = None
-    losses = None
     blocked = news_block()
     if blocked:
         log(f"NEWS WINDOW ({blocked}): no new trades and no stop/close actions right now.")
         return
+    info = {m.get("market_id"): m for m in get_cached("/markets", 3600)}
+    pos_path = f"/positions?account_id={acc_id}"
+    # positions: refreshed every 5 min while a trade is open, every 10 min otherwise (fresh check before any entry)
+    positions = get_cached(pos_path, 300 if _cache.get("had_open", (0, False))[1] else 600)
+    open_now = [p for p in positions if str(p.get("status", "open")) == "open"]
+    _cache["had_open"] = (0, bool(open_now))
+    orders = get_cached(f"/orders?account_id={acc_id}&status=working", 300) if open_now else []
+    history = None
     for name in ONLY:
         if name not in MARKETS:
             continue
@@ -429,24 +515,23 @@ def main(first=True):
             if pos:
                 if history is None:
                     try:
-                        history = mfp("GET", f"/orders?account_id={acc_id}&limit=100")["data"]
+                        history = get_cached(f"/orders?account_id={acc_id}&limit=100", 900)
                     except Exception:
                         history = []
                 manage(name, pos[0], orders, history, acc_id, hl_coin)
                 continue
             if WINDOWS and not in_windows():
                 continue
-            if losses is None:
-                losses = losses_today(acc_id)
-            if losses >= MAX_LOSSES:
-                log(f"[{name}] {losses} bot losses today. No new trades until tomorrow.")
-                continue
             m = info.get(mk, {})
             step = float(m.get("size_step") or 0.001)
             try_entry(name, mk, acc_id, hl_coin, step, float(m.get("min_size") or step),
                       min(MAX_LEV, int(m.get("max_leverage") or MAX_LEV)))
+        except RateLimited as e:
+            log(f"[{name}] Skipped this minute: {e}")
         except Exception as e:
             log(f"[{name}] ERROR: {e}")
+            if "404" in str(e) or "not found" in str(e).lower():
+                invalidate("/positions"); invalidate("/orders")
 
 
 if __name__ == "__main__":

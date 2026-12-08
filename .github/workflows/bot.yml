@@ -36,4 +36,5 @@ jobs:
           NEWS_AFTER: ${{ vars.NEWS_AFTER || '' }}
           NEWS_CURRENCIES: ${{ vars.NEWS_CURRENCIES || '' }}
           LOOP_MINUTES: ${{ github.event_name == 'schedule' && '62' || '0' }}
+          GET_BUDGET: "30"   # MFP sandbox allows 60 GET/hour per account, shared by both bots
         run: python bot.py

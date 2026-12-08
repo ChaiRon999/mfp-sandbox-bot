@@ -32,7 +32,7 @@ import os, re, sys, time
 from datetime import datetime
 
 import bot as core   # shared helpers: MFP API, Hyperliquid candles, quotes, news calendar
-from bot import log, mfp, candles, quote, ts_ms, num, news_block, TZ_IL
+from bot import log, mfp, candles, quote, ts_ms, num, news_block, TZ_IL, get_cached, invalidate, RateLimited, hl_price
 
 DRY_RUN     = os.environ.get("TC_DRY_RUN", "false").strip().lower() != "false"
 ACCOUNT_ID  = os.environ.get("TC_ACCOUNT_ID", "").strip()
@@ -62,7 +62,7 @@ def ema(xs, n):
 
 
 def find_account():
-    accs = mfp("GET", "/accounts")["data"]
+    accs = get_cached("/accounts", 3600)
     if ACCOUNT_ID:
         hit = [a for a in accs if a.get("id") == ACCOUNT_ID]
     else:
@@ -166,8 +166,8 @@ def wyckoff_short(c1, c15, hl_last):
 def bot_losses_today(acc_id):
     start = datetime.now(TZ_IL).replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000
     try:
-        rows = mfp("GET", f"/orders?account_id={acc_id}&limit=100")["data"]
-        closed = mfp("GET", f"/positions?account_id={acc_id}&status=closed&limit=50")["data"]
+        rows = get_cached(f"/orders?account_id={acc_id}&limit=100", 900)
+        closed = get_cached(f"/positions?account_id={acc_id}&status=closed&limit=50", 900)
     except Exception:
         return 0
     mine = [ts_ms(o.get("created_at") or o.get("submitted_at")) for o in rows
@@ -185,7 +185,7 @@ def is_mine(pos, acc_id):
     """True only if this position was opened by a trend-bot order (client id starts with 'tc-')."""
     opened = ts_ms(pos.get("opened_at") or pos.get("created_at"))
     try:
-        rows = mfp("GET", f"/orders?account_id={acc_id}&limit=100")["data"]
+        rows = get_cached(f"/orders?account_id={acc_id}&limit=100", 3600)
     except Exception:
         return False
     return any(str(o.get("client_order_id") or "").startswith(PREFIX) and o.get("market_id") == MARKET[1]
@@ -196,7 +196,7 @@ def is_mine(pos, acc_id):
 def manage(pos):
     long_side = pos["side"] == "long"
     entry, size = float(pos["entry_price"]), float(pos["size"])
-    price = quote(MARKET[1], "sell" if long_side else "buy", size)
+    price = hl_price(MARKET[2])                 # free Hyperliquid price (close enough for the log)
     pnl = ((price - entry) if long_side else (entry - price)) * size
     opened = ts_ms(pos.get("opened_at") or pos.get("created_at")) or time.time() * 1000
     mins = (time.time() * 1000 - opened) / 60000
@@ -210,6 +210,7 @@ def manage(pos):
     idem = f"tc-time-{pos['id']}"[:128]
     mfp("POST", f"/positions/{pos['id']}/close", {"type": "market", "client_order_id": idem}, idem=idem)
     log("[NAS100] Position closed.")
+    invalidate("/positions")
 
 
 def enter(acc_id, sig, info):
@@ -240,6 +241,7 @@ def enter(acc_id, sig, info):
             "take_profit_price": round(target, 2), "client_order_id": idem}
     o = mfp("POST", "/orders", body, idem=idem).get("data", {})
     log(f"[NAS100] ORDER SENT id={o.get('id')} status={o.get('status')} fill={o.get('fill_price')}")
+    invalidate("/positions"); invalidate("/orders")
 
 
 def main(first):
@@ -255,22 +257,42 @@ def main(first):
     if blocked:
         log(f"NEWS WINDOW ({blocked}): no new trades and no stop/close actions right now.")
         return
-    positions = [p for p in mfp("GET", f"/positions?account_id={acc_id}")["data"]
-                 if p.get("market_id") == MARKET[1] and str(p.get("status", "open")) == "open"]
+    pos_path = f"/positions?account_id={acc_id}"
+
+    def open_nas(ttl):
+        return [p for p in get_cached(pos_path, ttl)
+                if p.get("market_id") == MARKET[1] and str(p.get("status", "open")) == "open"]
+
+    # GET budget: positions are re-read every 10 minutes; the signal itself uses only free Hyperliquid data.
+    positions = open_nas(600)
     if positions:
         if is_mine(positions[0], acc_id):
             manage(positions[0])
-        else:
+        elif _manual_note(positions[0]):
             log("[NAS100] Open NAS100 position is MANUAL (not opened by the bot): not touching it, no new bot trade.")
         return
     sig = signal()
     if not sig:
         return
+    if open_nas(60):                      # fresh check right before trading
+        log("[NAS100] Setup found, but a NAS100 position is open. No new trade.")
+        return
     losses = bot_losses_today(acc_id) if MAX_LOSSES > 0 else 0
     if MAX_LOSSES > 0 and losses >= MAX_LOSSES:
         log(f"[NAS100] Setup found, but {losses} bot losses today. No new trades until tomorrow.")
         return
-    enter(acc_id, sig, {m.get("market_id"): m for m in mfp("GET", "/markets")["data"]})
+    enter(acc_id, sig, {m.get("market_id"): m for m in get_cached("/markets", 3600)})
+
+
+_noted = set()
+
+
+def _manual_note(pos):
+    """Log the manual-position message once per position (not every minute)."""
+    if pos.get("id") in _noted:
+        return False
+    _noted.add(pos.get("id"))
+    return True
 
 
 if __name__ == "__main__":
@@ -282,6 +304,8 @@ if __name__ == "__main__":
         except SystemExit as e:
             log(str(e))
             sys.exit(1 if ("Refusing" in str(e) or "not found" in str(e)) else 0)
+        except RateLimited as e:
+            log(f"Skipped this minute: {e}")
         except Exception as e:
             log(f"Run error: {e}")
         first = False

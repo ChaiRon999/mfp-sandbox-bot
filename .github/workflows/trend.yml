@@ -27,4 +27,5 @@ jobs:
           TC_STRONG_MULT: ${{ vars.TC_STRONG_MULT || '' }}
           TC_MAX_LOSSES: ${{ vars.TC_MAX_LOSSES || '' }}
           LOOP_MINUTES: ${{ github.event_name == 'schedule' && '62' || '3' }}
+          GET_BUDGET: "22"   # MFP sandbox allows 60 GET/hour per account, shared by both bots
         run: python trend_bot.py
