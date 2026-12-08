@@ -18,6 +18,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install WebSocket client (MFP account stream)
+        run: pip install websocket-client==1.8.0
       - name: Run trend bot
         env:
           MFP_TEST_KEY: ${{ secrets.MFP_TEST_KEY }}

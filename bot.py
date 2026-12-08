@@ -152,6 +152,37 @@ def invalidate(prefix):
             del _cache[k]
 
 
+STREAM = {"s": None}
+
+
+def start_stream():
+    """Open the MFP account WebSocket (positions + working orders pushed live). Falls back to REST if it fails."""
+    try:
+        import stream
+        st = stream.AccountStream(KEY, log)
+        if st.wait_ready(20):
+            log("Account stream ready: positions and orders now come live (no GET polling).")
+        else:
+            log("Account stream not ready yet; using cached REST until it is.")
+        STREAM["s"] = st
+    except Exception as e:
+        log(f"Account stream unavailable ({e}); using cached REST.")
+
+
+def live_positions(acc_id, ttl):
+    st = STREAM["s"]
+    if st and st.fresh():
+        return st.open_positions(acc_id)
+    return get_cached(f"/positions?account_id={acc_id}", ttl)
+
+
+def live_orders(acc_id, ttl):
+    st = STREAM["s"]
+    if st and st.fresh():
+        return st.working_orders(acc_id)
+    return get_cached(f"/orders?account_id={acc_id}&status=working", ttl)
+
+
 def hl_price(coin):
     c, last = candles(coin, "1m", 3)
     return last
@@ -405,12 +436,12 @@ def manage(name, pos, orders, history, acc_id, hl_coin):
         log(f"[{name}] Half closed.")
         time.sleep(2)
         invalidate("/positions"); invalidate("/orders")
-        fresh = [p for p in get_cached(f"/positions?account_id={acc_id}", 0) if p.get("id") == pos["id"]]
+        fresh = [p for p in live_positions(acc_id, 0) if p.get("id") == pos["id"]]
         if not fresh:
             return
         pos = fresh[0]
         size = float(pos["size"])
-        orders = get_cached(f"/orders?account_id={acc_id}&status=working", 0)
+        orders = live_orders(acc_id, 0)
         mine, stop, tgt = exits(pos, orders, price)
         if stop:
             move_stop(name, pos, mine, stop, round(entry, 2), size, "after half -> break-even")
@@ -447,7 +478,7 @@ def try_entry(name, mk, acc_id, hl_coin, size_step, min_size, max_lev):
         return
     # Only now (a real setup) spend GET requests: fresh position check + today's losses.
     pos_path = f"/positions?account_id={acc_id}"
-    if any(p.get("market_id") == mk and str(p.get("status", "open")) == "open" for p in get_cached(pos_path, 60)):
+    if any(p.get("market_id") == mk and str(p.get("status", "open")) == "open" for p in live_positions(acc_id, 60)):
         log(f"[{name}] Setup found, but a position is already open on this market.")
         return
     losses = losses_today(acc_id)
@@ -501,10 +532,10 @@ def main(first=True):
     info = {m.get("market_id"): m for m in get_cached("/markets", 3600)}
     pos_path = f"/positions?account_id={acc_id}"
     # positions: refreshed every 5 min while a trade is open, every 10 min otherwise (fresh check before any entry)
-    positions = get_cached(pos_path, 300 if _cache.get("had_open", (0, False))[1] else 600)
+    positions = live_positions(acc_id, 300 if _cache.get("had_open", (0, False))[1] else 600)
     open_now = [p for p in positions if str(p.get("status", "open")) == "open"]
     _cache["had_open"] = (0, bool(open_now))
-    orders = get_cached(f"/orders?account_id={acc_id}&status=working", 300) if open_now else []
+    orders = live_orders(acc_id, 300) if open_now else []
     history = None
     for name in ONLY:
         if name not in MARKETS:
@@ -538,6 +569,8 @@ if __name__ == "__main__":
     # GitHub starts scheduled runs about once an hour, so each run keeps watching
     # for LOOP_MINUTES, checking every minute.
     loop_min = float(os.environ.get("LOOP_MINUTES", "0") or 0)
+    if KEY.startswith("fp_test_"):
+        start_stream()
     t0, first = time.time(), True
     while True:
         try:

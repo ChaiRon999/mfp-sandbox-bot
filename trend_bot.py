@@ -32,7 +32,7 @@ import os, re, sys, time
 from datetime import datetime
 
 import bot as core   # shared helpers: MFP API, Hyperliquid candles, quotes, news calendar
-from bot import log, mfp, candles, quote, ts_ms, num, news_block, TZ_IL, get_cached, invalidate, RateLimited, hl_price
+from bot import log, mfp, candles, quote, ts_ms, num, news_block, TZ_IL, get_cached, invalidate, RateLimited, hl_price, live_positions, start_stream
 
 DRY_RUN     = os.environ.get("TC_DRY_RUN", "false").strip().lower() != "false"
 ACCOUNT_ID  = os.environ.get("TC_ACCOUNT_ID", "").strip()
@@ -260,7 +260,7 @@ def main(first):
     pos_path = f"/positions?account_id={acc_id}"
 
     def open_nas(ttl):
-        return [p for p in get_cached(pos_path, ttl)
+        return [p for p in live_positions(acc_id, ttl)
                 if p.get("market_id") == MARKET[1] and str(p.get("status", "open")) == "open"]
 
     # GET budget: positions are re-read every 10 minutes; the signal itself uses only free Hyperliquid data.
@@ -297,6 +297,8 @@ def _manual_note(pos):
 
 if __name__ == "__main__":
     loop_min = float(os.environ.get("LOOP_MINUTES", "0") or 0)
+    if core.KEY.startswith("fp_test_"):
+        start_stream()
     t0, first = time.time(), True
     while True:
         try:
