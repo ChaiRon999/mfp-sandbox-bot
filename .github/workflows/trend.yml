@@ -3,7 +3,11 @@ name: MFP trend bot (Sandbox 3)
 on:
   schedule:
     - cron: "7 * * * *"        # GitHub starts it about hourly; each run watches ~1 hour
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "How many minutes this run keeps watching"
+        default: "62"
 
 concurrency:
   group: mfp-trend
@@ -28,6 +32,6 @@ jobs:
           TC_RISK_USD: ${{ vars.TC_RISK_USD || '' }}
           TC_STRONG_MULT: ${{ vars.TC_STRONG_MULT || '' }}
           TC_MAX_LOSSES: ${{ vars.TC_MAX_LOSSES || '' }}
-          LOOP_MINUTES: ${{ github.event_name == 'schedule' && '62' || '3' }}
+          LOOP_MINUTES: ${{ github.event_name == 'schedule' && '62' || inputs.minutes || '62' }}
           GET_BUDGET: "22"   # MFP sandbox allows 60 GET/hour per account, shared by both bots
         run: python trend_bot.py
