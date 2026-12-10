@@ -1,0 +1,230 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © Chai.Ron_999
+//
+// Trend Start Levels (1-minute) - for testing Ronitche's idea:
+//   at the START of a trend, price pulls back at certain "last-two-digits" levels and then continues.
+//
+// 1) Trend start  : EMA20 crosses EMA50. The trend is "fresh" for the first N minutes (default 45).
+// 2) Levels       : prices that end in your digits (default 64,82,92,96,28,37,47,42,07) are drawn near price.
+// 3) Setup (long) : during a fresh up trend, a new high touches a level -> price pulls back at least R points
+//                   -> a green candle closes back above that level  = BUY.   Short is the mirror image.
+// 4) Test trade   : stop beyond the pullback extreme (+buffer), fixed target in points. One trade at a time.
+//                   The table counts results so you can judge it on your own chart.
+// Note: my statistics on the last weeks of data did not show a clear edge yet (xx82 at trend starts on 1m
+// looked strongest, on little data). This indicator is for visual testing before any bot.
+
+//@version=6
+indicator("Trend Start Levels [Chai.Ron_999]", shorttitle = "TS Levels", overlay = true, max_lines_count = 500, max_labels_count = 500)
+
+// ───── Inputs ─────
+lvlStr     = input.string("64,82,92,96,28,37,47,42,7", "Levels (last two digits, comma separated)", group = "Levels")
+hiLvl      = input.int(82, "Highlight level", minval = 0, maxval = 99, group = "Levels")
+showLines  = input.bool(true, "Draw level lines near price", group = "Levels")
+hundreds   = input.int(3, "Hundreds above/below price to draw", minval = 1, maxval = 6, group = "Levels")
+fastLen    = input.int(20, "Fast EMA", group = "Trend start")
+slowLen    = input.int(50, "Slow EMA", group = "Trend start")
+freshBars  = input.int(45, "Trend counts as 'fresh' for (bars)", minval = 5, group = "Trend start")
+pbPts      = input.float(8.0, "Minimum pullback (points)", minval = 1, group = "Setup")
+maxPbMult  = input.float(3.0, "Cancel if pullback deeper than (x minimum)", minval = 1.5, group = "Setup")
+stopBuf    = input.float(2.0, "Stop buffer beyond pullback (points)", minval = 0, group = "Test trade")
+tgtPts     = input.float(20.0, "Target (points)", minval = 1, group = "Test trade")
+maxHold    = input.int(60, "Max hold (bars)", minval = 1, group = "Test trade")
+showEmas   = input.bool(true, "Show EMAs", group = "Display")
+showTable  = input.bool(true, "Show results table", group = "Display")
+
+// ───── Levels ─────
+var array<float> lv = array.new<float>()
+if barstate.isfirst
+    for s in str.split(lvlStr, ",")
+        v = str.tonumber(str.trim(s))
+        if not na(v)
+            lv.push(v % 100)
+
+// highest level price crossed upward / lowest crossed downward on this bar (na if none)
+crossUp() =>
+    float best = na
+    float base = math.floor(high / 100) * 100
+    for k = -1 to 0
+        for v in lv
+            p = base + k * 100 + v
+            if high >= p and high[1] < p and p > low
+                best := na(best) ? p : math.max(best, p)
+    best
+
+crossDn() =>
+    float best = na
+    float base = math.floor(low / 100) * 100
+    for k = 0 to 1
+        for v in lv
+            p = base + k * 100 + v
+            if low <= p and low[1] > p and p < high
+                best := na(best) ? p : math.min(best, p)
+    best
+
+// ───── Trend start ─────
+emaF = ta.ema(close, fastLen)
+emaS = ta.ema(close, slowLen)
+var int upStart = na
+var int dnStart = na
+bullX = ta.crossover(emaF, emaS)
+bearX = ta.crossunder(emaF, emaS)
+if bullX
+    upStart := bar_index
+    label.new(bar_index, low, "TREND ▲", style = label.style_label_up, color = color.new(color.teal, 30), textcolor = color.white, size = size.tiny)
+if bearX
+    dnStart := bar_index
+    label.new(bar_index, high, "TREND ▼", style = label.style_label_down, color = color.new(color.maroon, 30), textcolor = color.white, size = size.tiny)
+upFresh = emaF > emaS and not na(upStart) and bar_index - upStart <= freshBars
+dnFresh = emaF < emaS and not na(dnStart) and bar_index - dnStart <= freshBars
+bgcolor(upFresh ? color.new(color.teal, 92) : dnFresh ? color.new(color.maroon, 92) : na, title = "Fresh trend")
+plot(showEmas ? emaF : na, "EMA fast", color.new(color.orange, 20))
+plot(showEmas ? emaS : na, "EMA slow", color.new(color.aqua, 0), 2)
+
+cu = crossUp()      // computed on every bar (history-safe)
+cd = crossDn()
+
+// ───── Setup state ─────
+var float uTouch = na
+var bool  uPulled = false
+var float uExt = na
+var float dTouch = na
+var bool  dPulled = false
+var float dExt = na
+buySig = false
+sellSig = false
+float sigLvl = na
+
+if upFresh
+    if na(uTouch)
+        if not na(cu)
+            uTouch := cu
+            uPulled := false
+    else
+        if not uPulled and high >= uTouch + pbPts
+            uTouch := na                                     // no pullback: price just went on
+        else if not uPulled and low <= uTouch - pbPts
+            uPulled := true
+            uExt := low
+        if uPulled and not na(uTouch)
+            uExt := math.min(uExt, low)
+            if low < uTouch - pbPts * maxPbMult
+                uTouch := na                                 // pullback too deep: cancel
+            else if close > uTouch and close > open
+                buySig := true
+                sigLvl := uTouch
+                uTouch := na
+else
+    uTouch := na
+
+if dnFresh
+    if na(dTouch)
+        if not na(cd)
+            dTouch := cd
+            dPulled := false
+    else
+        if not dPulled and low <= dTouch - pbPts
+            dTouch := na
+        else if not dPulled and high >= dTouch + pbPts
+            dPulled := true
+            dExt := high
+        if dPulled and not na(dTouch)
+            dExt := math.max(dExt, high)
+            if high > dTouch + pbPts * maxPbMult
+                dTouch := na
+            else if close < dTouch and close < open
+                sellSig := true
+                sigLvl := dTouch
+                dTouch := na
+else
+    dTouch := na
+
+// ───── Test trade (one at a time) ─────
+var int   tSide = 0
+var float tEntry = na
+var float tStop = na
+var float tTgt = na
+var int   tBar = na
+var int   nW = 0
+var int   nL = 0
+var int   nT = 0
+var float pts = 0.0
+var int   nHi = 0
+var int   wHi = 0
+var bool  tHi = false
+
+if tSide != 0 and bar_index > tBar
+    hitS = tSide == 1 ? low <= tStop : high >= tStop
+    hitT = tSide == 1 ? high >= tTgt : low <= tTgt
+    float res = na
+    if hitS
+        res := (tStop - tEntry) * tSide
+        nL += 1
+    else if hitT
+        res := (tTgt - tEntry) * tSide
+        nW += 1
+        if tHi
+            wHi += 1
+    else if bar_index - tBar >= maxHold
+        res := (close - tEntry) * tSide
+        nT += 1
+    if not na(res)
+        pts += res
+        label.new(bar_index, tSide == 1 ? high : low, (res >= 0 ? "+" : "") + str.tostring(res, "#.#"),
+          style = tSide == 1 ? label.style_label_down : label.style_label_up, size = size.tiny,
+          color = res >= 0 ? color.new(color.green, 30) : color.new(color.red, 30), textcolor = color.white)
+        tSide := 0
+
+if tSide == 0 and (buySig or sellSig)
+    tSide  := buySig ? 1 : -1
+    tEntry := close
+    tStop  := buySig ? uExt - stopBuf : dExt + stopBuf
+    tTgt   := close + tSide * tgtPts
+    tBar   := bar_index
+    d2     = int(math.round(sigLvl % 100))
+    tHi    := d2 == hiLvl
+    if tHi
+        nHi += 1
+    txt = (buySig ? "BUY @xx" : "SELL @xx") + (d2 < 10 ? "0" : "") + str.tostring(d2)
+    label.new(bar_index, buySig ? low : high, txt, style = buySig ? label.style_label_up : label.style_label_down,
+      color = tHi ? color.new(color.yellow, 0) : buySig ? color.new(#00b050, 10) : color.new(#e53935, 10),
+      textcolor = tHi ? color.black : color.white, size = size.small,
+      tooltip = "Level " + str.tostring(sigLvl, "#.#") + "\nStop " + str.tostring(tStop, "#.#") + "\nTarget " + str.tostring(tTgt, "#.#"))
+
+// ───── Level lines near price ─────
+var array<line> lns = array.new<line>()
+if showLines and barstate.islast
+    for ln in lns
+        ln.delete()
+    lns.clear()
+    base = math.floor(close / 100) * 100
+    for k = -hundreds to hundreds
+        for v in lv
+            p = base + k * 100 + v
+            isHi = int(v) == hiLvl
+            lns.push(line.new(bar_index - 120, p, bar_index + 15, p,
+              color = isHi ? color.new(color.yellow, 20) : color.new(color.gray, 55),
+              width = isHi ? 2 : 1, style = isHi ? line.style_solid : line.style_dotted))
+
+// ───── Table ─────
+var table tb = table.new(position.top_right, 2, 7, bgcolor = color.new(color.black, 20), border_width = 1)
+if showTable and barstate.islast
+    n = nW + nL + nT
+    table.cell(tb, 0, 0, "TS Levels", text_color = color.white)
+    table.cell(tb, 1, 0, timeframe.period == "1" ? "1m ✓" : "use 1m!", text_color = timeframe.period == "1" ? color.lime : color.orange)
+    table.cell(tb, 0, 1, "Trades", text_color = color.white)
+    table.cell(tb, 1, 1, str.tostring(n), text_color = color.white)
+    table.cell(tb, 0, 2, "Target / Stop / Time", text_color = color.white)
+    table.cell(tb, 1, 2, str.tostring(nW) + " / " + str.tostring(nL) + " / " + str.tostring(nT), text_color = color.white)
+    table.cell(tb, 0, 3, "Hit target", text_color = color.white)
+    table.cell(tb, 1, 3, n > 0 ? str.tostring(100.0 * nW / n, "#") + "%" : "-", text_color = color.white)
+    table.cell(tb, 0, 4, "Net points", text_color = color.white)
+    table.cell(tb, 1, 4, str.tostring(pts, "#.#"), text_color = pts >= 0 ? color.lime : color.red)
+    table.cell(tb, 0, 5, "xx" + str.tostring(hiLvl) + " trades / wins", text_color = color.white)
+    table.cell(tb, 1, 5, str.tostring(nHi) + " / " + str.tostring(wHi), text_color = color.yellow)
+    table.cell(tb, 0, 6, "Open trade", text_color = color.white)
+    table.cell(tb, 1, 6, tSide == 0 ? "none" : (tSide == 1 ? "LONG" : "SHORT") + " @ " + str.tostring(tEntry, "#.#"), text_color = color.white)
+
+// ───── Alerts ─────
+alertcondition(buySig and tSide == 1 and tBar == bar_index, "TS Levels BUY", "TS Levels: BUY pullback at a level on {{ticker}} {{close}}")
+alertcondition(sellSig and tSide == -1 and tBar == bar_index, "TS Levels SELL", "TS Levels: SELL pullback at a level on {{ticker}} {{close}}")
+alertcondition(bullX or bearX, "TS Levels trend start", "TS Levels: new trend start on {{ticker}}")
