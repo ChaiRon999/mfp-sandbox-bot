@@ -5,7 +5,7 @@
 //   at the START of a trend, price pulls back at certain "last-two-digits" levels and then continues.
 //
 // 1) Trend start  : EMA20 crosses EMA50. The trend is "fresh" for the first N minutes (default 45).
-// 2) Levels       : up to 3 main + 8 sub levels, each a draggable line (only its last two digits count).
+// 2) Levels       : up to 3 main + 8 sub levels (last two digits), drawn across the whole chart.
 // 3) Setup (long) : during a fresh up trend, a new high touches a level -> price pulls back at least R points
 //                   -> a green candle closes back above that level  = BUY.   Short is the mirror image.
 // 4) Test trade   : stop beyond the pullback extreme (+buffer), fixed target in points. One trade at a time.
@@ -17,41 +17,38 @@
 indicator("Trend Start Levels [Chai.Ron_999]", shorttitle = "TS Levels", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 // ───── Inputs ─────
-// Each level is a draggable price line: only its LAST TWO DIGITS are used, and that level repeats in every hundred.
-// When you add the indicator, TradingView asks you to click on the chart once per level (then select the
-// indicator and drag any line to move that level; the others stay where they are).
-GM = "Main levels (drag on chart)"
-GS = "Sub levels (drag on chart)"
+// Each level = the LAST TWO DIGITS (0-99). It repeats in every hundred, over the whole chart.
+GM = "Main levels (last two digits)"
+GS = "Sub levels (last two digits)"
 m1On = input.bool(true, "", inline = "m1", group = GM)
-m1   = input.price(26582, "Main 1", inline = "m1", group = GM, confirm = true)
+m1   = input.int(82, "Main 1", minval = 0, maxval = 99, inline = "m1", group = GM)
 m2On = input.bool(false, "", inline = "m2", group = GM)
-m2   = input.price(26520, "Main 2", inline = "m2", group = GM, confirm = true)
+m2   = input.int(20, "Main 2", minval = 0, maxval = 99, inline = "m2", group = GM)
 m3On = input.bool(false, "", inline = "m3", group = GM)
-m3   = input.price(26550, "Main 3", inline = "m3", group = GM, confirm = true)
+m3   = input.int(50, "Main 3", minval = 0, maxval = 99, inline = "m3", group = GM)
 mainOn     = input.bool(true, "Signals from main levels", group = "Main levels")
 mainCol    = input.color(color.new(color.yellow, 20), "Main line color", group = "Main levels")
 mainW      = input.int(2, "Main line width", minval = 1, maxval = 4, group = "Main levels")
 s1On = input.bool(true, "", inline = "s1", group = GS)
-s1   = input.price(26564, "Sub 1", inline = "s1", group = GS, confirm = true)
+s1   = input.int(64, "Sub 1", minval = 0, maxval = 99, inline = "s1", group = GS)
 s2On = input.bool(true, "", inline = "s2", group = GS)
-s2   = input.price(26592, "Sub 2", inline = "s2", group = GS, confirm = true)
+s2   = input.int(92, "Sub 2", minval = 0, maxval = 99, inline = "s2", group = GS)
 s3On = input.bool(true, "", inline = "s3", group = GS)
-s3   = input.price(26596, "Sub 3", inline = "s3", group = GS, confirm = true)
+s3   = input.int(96, "Sub 3", minval = 0, maxval = 99, inline = "s3", group = GS)
 s4On = input.bool(true, "", inline = "s4", group = GS)
-s4   = input.price(26528, "Sub 4", inline = "s4", group = GS, confirm = true)
+s4   = input.int(28, "Sub 4", minval = 0, maxval = 99, inline = "s4", group = GS)
 s5On = input.bool(true, "", inline = "s5", group = GS)
-s5   = input.price(26537, "Sub 5", inline = "s5", group = GS, confirm = true)
+s5   = input.int(37, "Sub 5", minval = 0, maxval = 99, inline = "s5", group = GS)
 s6On = input.bool(true, "", inline = "s6", group = GS)
-s6   = input.price(26547, "Sub 6", inline = "s6", group = GS, confirm = true)
+s6   = input.int(47, "Sub 6", minval = 0, maxval = 99, inline = "s6", group = GS)
 s7On = input.bool(true, "", inline = "s7", group = GS)
-s7   = input.price(26542, "Sub 7", inline = "s7", group = GS, confirm = true)
+s7   = input.int(42, "Sub 7", minval = 0, maxval = 99, inline = "s7", group = GS)
 s8On = input.bool(true, "", inline = "s8", group = GS)
-s8   = input.price(26507, "Sub 8", inline = "s8", group = GS, confirm = true)
+s8   = input.int(7, "Sub 8", minval = 0, maxval = 99, inline = "s8", group = GS)
 subOn      = input.bool(true, "Signals from sub levels", group = "Sub levels")
 subCol     = input.color(color.new(color.gray, 45), "Sub line color", group = "Sub levels")
 subStyle   = input.string("Dotted", "Sub line style", options = ["Dotted", "Dashed", "Solid"], group = "Sub levels")
 showLines  = input.bool(true, "Draw level lines near price", group = "Lines")
-hundreds   = input.int(3, "Hundreds above/below price to draw", minval = 1, maxval = 6, group = "Lines")
 fastLen    = input.int(20, "Fast EMA", group = "Trend start")
 slowLen    = input.int(50, "Slow EMA", group = "Trend start")
 freshBars  = input.int(45, "Trend counts as 'fresh' for (bars)", minval = 5, group = "Trend start")
@@ -64,7 +61,7 @@ showEmas   = input.bool(true, "Show EMAs", group = "Display")
 showTable  = input.bool(true, "Show results table", group = "Display")
 
 // ───── Levels ─────
-digits(float price) => math.round(price) % 100
+digits(int d) => float(d)
 
 var array<float> lvMain = array.new<float>()
 var array<float> lvSub = array.new<float>()
@@ -258,30 +255,39 @@ if tSide == 0 and (buySig or sellSig)
       textcolor = tHi ? color.black : color.white, size = size.small,
       tooltip = "Level " + str.tostring(sigLvl, "#.#") + "\nStop " + str.tostring(tStop, "#.#") + "\nTarget " + str.tostring(tTgt, "#.#"))
 
-// ───── Level lines near price ─────
+// ───── Level lines across the whole chart ─────
+var float allHi = na
+var float allLo = na
+allHi := na(allHi) ? high : math.max(allHi, high)
+allLo := na(allLo) ? low : math.min(allLo, low)
 var array<line> lns = array.new<line>()
 var array<label> lbs = array.new<label>()
 if showLines and barstate.islast
     for ln in lns
         ln.delete()
     lns.clear()
-    base = math.floor(close / 100) * 100
-    sst = subStyle == "Solid" ? line.style_solid : subStyle == "Dashed" ? line.style_dashed : line.style_dotted
-    for k = -hundreds to hundreds
-        for v in lvSub
-            p = base + k * 100 + v
-            lns.push(line.new(bar_index - 120, p, bar_index + 15, p, color = subCol, width = 1, style = sst))
-        for v in lvMain
-            p = base + k * 100 + v
-            lns.push(line.new(bar_index - 120, p, bar_index + 15, p, color = mainCol, width = mainW, style = line.style_solid))
     for lb in lbs
         lb.delete()
     lbs.clear()
+    sst = subStyle == "Solid" ? line.style_solid : subStyle == "Dashed" ? line.style_dashed : line.style_dotted
+    nLv = math.max(lvMain.size() + lvSub.size(), 1)
+    int maxH = int(math.floor(480.0 / nLv))                         // TradingView allows 500 lines
+    int loB = int(math.floor(allLo / 100)) * 100
+    int hiB = int(math.floor(allHi / 100)) * 100
+    int cB = int(math.floor(close / 100)) * 100
+    if (hiB - loB) / 100 + 1 > maxH                       // very wide history: keep the hundreds nearest to price
+        loB := math.max(loB, cB - int(maxH / 2) * 100)
+        hiB := math.min(hiB, loB + (maxH - 1) * 100)
+    for b = loB to hiB by 100
+        for v in lvSub
+            lns.push(line.new(bar_index - 1, b + v, bar_index, b + v, extend = extend.both, color = subCol, width = 1, style = sst))
+        for v in lvMain
+            lns.push(line.new(bar_index - 1, b + v, bar_index, b + v, extend = extend.both, color = mainCol, width = mainW, style = line.style_solid))
     for v in lvSub
-        lbs.push(label.new(bar_index + 16, base + v, (v < 10 ? "0" : "") + str.tostring(v), style = label.style_label_left,
+        lbs.push(label.new(bar_index + 3, cB + v, (v < 10 ? "0" : "") + str.tostring(v), style = label.style_label_left,
           color = color.new(color.black, 100), textcolor = subCol, size = size.tiny))
     for v in lvMain
-        lbs.push(label.new(bar_index + 16, base + v, (v < 10 ? "0" : "") + str.tostring(v), style = label.style_label_left,
+        lbs.push(label.new(bar_index + 3, cB + v, (v < 10 ? "0" : "") + str.tostring(v), style = label.style_label_left,
           color = color.new(color.black, 100), textcolor = mainCol, size = size.small))
 
 // ───── Table ─────
