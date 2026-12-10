@@ -5,7 +5,7 @@
 //   at the START of a trend, price pulls back at certain "last-two-digits" levels and then continues.
 //
 // 1) Trend start  : EMA20 crosses EMA50. The trend is "fresh" for the first N minutes (default 45).
-// 2) Levels       : main levels (default 82) and sub levels (64,92,96,28,37,47,42,07) - both editable in Settings.
+// 2) Levels       : up to 3 main + 8 sub levels, each a draggable line (only its last two digits count).
 // 3) Setup (long) : during a fresh up trend, a new high touches a level -> price pulls back at least R points
 //                   -> a green candle closes back above that level  = BUY.   Short is the mirror image.
 // 4) Test trade   : stop beyond the pullback extreme (+buffer), fixed target in points. One trade at a time.
@@ -17,11 +17,36 @@
 indicator("Trend Start Levels [Chai.Ron_999]", shorttitle = "TS Levels", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 // ───── Inputs ─────
-mainStr    = input.string("82", "Main levels (last two digits, comma separated)", group = "Main levels")
+// Each level is a draggable price line: only its LAST TWO DIGITS are used, and that level repeats in every hundred.
+// When you add the indicator, TradingView asks you to click on the chart once per level (then select the
+// indicator and drag any line to move that level; the others stay where they are).
+GM = "Main levels (drag on chart)"
+GS = "Sub levels (drag on chart)"
+m1On = input.bool(true, "", inline = "m1", group = GM)
+m1   = input.price(26582, "Main 1", inline = "m1", group = GM, confirm = true)
+m2On = input.bool(false, "", inline = "m2", group = GM)
+m2   = input.price(26520, "Main 2", inline = "m2", group = GM, confirm = true)
+m3On = input.bool(false, "", inline = "m3", group = GM)
+m3   = input.price(26550, "Main 3", inline = "m3", group = GM, confirm = true)
 mainOn     = input.bool(true, "Signals from main levels", group = "Main levels")
 mainCol    = input.color(color.new(color.yellow, 20), "Main line color", group = "Main levels")
 mainW      = input.int(2, "Main line width", minval = 1, maxval = 4, group = "Main levels")
-subStr     = input.string("64,92,96,28,37,47,42,7", "Sub levels (last two digits, comma separated)", group = "Sub levels")
+s1On = input.bool(true, "", inline = "s1", group = GS)
+s1   = input.price(26564, "Sub 1", inline = "s1", group = GS, confirm = true)
+s2On = input.bool(true, "", inline = "s2", group = GS)
+s2   = input.price(26592, "Sub 2", inline = "s2", group = GS, confirm = true)
+s3On = input.bool(true, "", inline = "s3", group = GS)
+s3   = input.price(26596, "Sub 3", inline = "s3", group = GS, confirm = true)
+s4On = input.bool(true, "", inline = "s4", group = GS)
+s4   = input.price(26528, "Sub 4", inline = "s4", group = GS, confirm = true)
+s5On = input.bool(true, "", inline = "s5", group = GS)
+s5   = input.price(26537, "Sub 5", inline = "s5", group = GS, confirm = true)
+s6On = input.bool(true, "", inline = "s6", group = GS)
+s6   = input.price(26547, "Sub 6", inline = "s6", group = GS, confirm = true)
+s7On = input.bool(true, "", inline = "s7", group = GS)
+s7   = input.price(26542, "Sub 7", inline = "s7", group = GS, confirm = true)
+s8On = input.bool(true, "", inline = "s8", group = GS)
+s8   = input.price(26507, "Sub 8", inline = "s8", group = GS, confirm = true)
 subOn      = input.bool(true, "Signals from sub levels", group = "Sub levels")
 subCol     = input.color(color.new(color.gray, 45), "Sub line color", group = "Sub levels")
 subStyle   = input.string("Dotted", "Sub line style", options = ["Dotted", "Dashed", "Solid"], group = "Sub levels")
@@ -39,16 +64,33 @@ showEmas   = input.bool(true, "Show EMAs", group = "Display")
 showTable  = input.bool(true, "Show results table", group = "Display")
 
 // ───── Levels ─────
-parseLevels(string txt) =>
-    array<float> out = array.new<float>()
-    for s in str.split(txt, ",")
-        v = str.tonumber(str.trim(s))
-        if not na(v)
-            out.push(v % 100)
-    out
+digits(float price) => math.round(price) % 100
 
-var array<float> lvMain = parseLevels(mainStr)
-var array<float> lvSub = parseLevels(subStr)
+var array<float> lvMain = array.new<float>()
+var array<float> lvSub = array.new<float>()
+if barstate.isfirst
+    if m1On
+        lvMain.push(digits(m1))
+    if m2On
+        lvMain.push(digits(m2))
+    if m3On
+        lvMain.push(digits(m3))
+    if s1On
+        lvSub.push(digits(s1))
+    if s2On
+        lvSub.push(digits(s2))
+    if s3On
+        lvSub.push(digits(s3))
+    if s4On
+        lvSub.push(digits(s4))
+    if s5On
+        lvSub.push(digits(s5))
+    if s6On
+        lvSub.push(digits(s6))
+    if s7On
+        lvSub.push(digits(s7))
+    if s8On
+        lvSub.push(digits(s8))
 var array<float> lv = array.new<float>()          // levels that can trigger signals
 if barstate.isfirst
     if mainOn
@@ -218,6 +260,7 @@ if tSide == 0 and (buySig or sellSig)
 
 // ───── Level lines near price ─────
 var array<line> lns = array.new<line>()
+var array<label> lbs = array.new<label>()
 if showLines and barstate.islast
     for ln in lns
         ln.delete()
@@ -231,6 +274,15 @@ if showLines and barstate.islast
         for v in lvMain
             p = base + k * 100 + v
             lns.push(line.new(bar_index - 120, p, bar_index + 15, p, color = mainCol, width = mainW, style = line.style_solid))
+    for lb in lbs
+        lb.delete()
+    lbs.clear()
+    for v in lvSub
+        lbs.push(label.new(bar_index + 16, base + v, (v < 10 ? "0" : "") + str.tostring(v), style = label.style_label_left,
+          color = color.new(color.black, 100), textcolor = subCol, size = size.tiny))
+    for v in lvMain
+        lbs.push(label.new(bar_index + 16, base + v, (v < 10 ? "0" : "") + str.tostring(v), style = label.style_label_left,
+          color = color.new(color.black, 100), textcolor = mainCol, size = size.small))
 
 // ───── Table ─────
 var table tb = table.new(position.top_right, 2, 7, bgcolor = color.new(color.black, 20), border_width = 1)
