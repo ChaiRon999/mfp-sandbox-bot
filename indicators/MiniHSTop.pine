@@ -1,7 +1,7 @@
 // This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
 // © Chai.Ron_999
 //@version=6
-indicator("Mini H&S Top → EMA200 Pullback [Chai.Ron_999]", shorttitle="Mini H&S Top", overlay=true, max_lines_count=500, max_labels_count=500, max_bars_back=2000)
+indicator("Mini H&S Top → EMA200 Pullback [Chai.Ron_999]", shorttitle="H&S Top", overlay=true, max_lines_count=500, max_labels_count=500, max_bars_back=2000)
 
 // ───── Inputs ─────
 grpT = "Trend"
@@ -11,12 +11,12 @@ lenS = input.int(200, "Target EMA (pullback to)", minval=1, group=grpT)
 lookback = input.int(100, "Head = highest high of last N bars", minval=10, maxval=1000, group=grpT)
 minExt = input.float(3.0, "Min head distance above target EMA (× ATR)", minval=0.0, step=0.5, group=grpT)
 
-grpP = "Pattern (small, 1m)"
-pvL = input.int(2, "Pivot left bars", minval=1, group=grpP)
-pvR = input.int(2, "Pivot right bars", minval=1, group=grpP)
-minSpan = input.int(5, "Min bars shoulder → shoulder", minval=3, group=grpP)
-maxSpan = input.int(30, "Max bars shoulder → shoulder", minval=5, group=grpP)
-maxHgt = input.float(4.0, "Max pattern height (× ATR)", minval=0.5, step=0.5, group=grpP)
+grpP = "Pattern (1m)"
+zzDev = input.float(2.0, "Min swing size (× ATR) - filters noise", minval=0.5, step=0.25, group=grpP)
+minSpan = input.int(15, "Min bars shoulder → shoulder", minval=3, group=grpP)
+maxSpan = input.int(90, "Max bars shoulder → shoulder", minval=5, group=grpP)
+minHgt = input.float(2.5, "Min pattern height (× ATR)", minval=0.0, step=0.5, group=grpP)
+maxHgt = input.float(12.0, "Max pattern height (× ATR)", minval=0.5, step=0.5, group=grpP)
 waitBars = input.int(15, "Bars to wait for neckline break", minval=1, group=grpP)
 
 grpX = "Trade test"
@@ -33,8 +33,37 @@ emaF = ta.ema(close, lenF)
 emaM = ta.ema(close, lenM)
 emaS = ta.ema(close, lenS)
 atr = ta.atr(14)
-ph = ta.pivothigh(high, pvL, pvR)
-pl = ta.pivotlow(low, pvL, pvR)
+
+// ATR zigzag: a swing counts only after price reverses by zzDev × ATR
+var int zDir = 1
+var float zExt = na
+var int zExtI = na
+float ph = na
+float pl = na
+int pIdxNow = na
+if na(zExt)
+    zExt := high
+    zExtI := bar_index
+else if zDir == 1
+    if high >= zExt
+        zExt := high
+        zExtI := bar_index
+    else if zExt - low >= zzDev * atr
+        ph := zExt
+        pIdxNow := zExtI
+        zDir := -1
+        zExt := low
+        zExtI := bar_index
+else
+    if low <= zExt
+        zExt := low
+        zExtI := bar_index
+    else if high - zExt >= zzDev * atr
+        pl := zExt
+        pIdxNow := zExtI
+        zDir := 1
+        zExt := high
+        zExtI := bar_index
 
 plot(showEMA ? emaF : na, "Fast EMA", color=color.new(#2E9E7E, 0), linewidth=2)
 plot(showEMA ? emaM : na, "Mid EMA", color=color.new(#E07B2A, 0), linewidth=2)
@@ -103,11 +132,12 @@ if inTrade and bar_index > tBar
         sumPts += tEntry - close
 
 // 2) Collect pivots, detect new pattern
+bool armed = false
 if not na(pl)
-    addPivot(-1, pl, bar_index - pvR)
+    addPivot(-1, pl, pIdxNow)
 
 if not na(ph)
-    addPivot(1, ph, bar_index - pvR)
+    addPivot(1, ph, pIdxNow)
     int n = array.size(pType)
     if n >= 5 and array.get(pType, n - 1) == 1 and array.get(pType, n - 5) == 1
         float ls = array.get(pPrice, n - 5)
@@ -126,7 +156,8 @@ if not na(ph)
         bool spanOk = span >= minSpan and span <= maxSpan
         bool trendOk = emaF[k0] > emaM[k0] and emaM[k0] > emaS[k0]
         bool extOk = hd - emaS[k0] >= minExt * atr[k0]
-        bool smallOk = hd - math.min(l1, l2) <= maxHgt * atr
+        float hgt = hd - math.min(l1, l2)
+        bool smallOk = hgt <= maxHgt * atr and hgt >= minHgt * atr
         bool newHead = na(lastHead) or iHd != lastHead
         bool topOk = true
         if shapeOk and spanOk and trendOk and extOk and smallOk and newHead
@@ -144,19 +175,20 @@ if not na(ph)
                 pStart := bar_index
                 lastHead := iHd
                 nPat += 1
+                armed := true
                 if showLbl
                     label.new(iLs, ls, "LS", style=label.style_label_down, color=color.new(color.orange, 20), textcolor=color.white, size=size.tiny)
                     label.new(iHd, hd, "H", style=label.style_label_down, color=color.new(color.red, 10), textcolor=color.white, size=size.tiny)
                     label.new(iRs, rs, "RS", style=label.style_label_down, color=color.new(color.orange, 20), textcolor=color.white, size=size.tiny)
 
-// 3) Wait for neckline break
+// 3) Wait for neckline break (sell-stop at the neckline)
 bool sig = false
 if pend
     float slope = (pL2 - pL1) / float(i2 - i1)
     float neck = pL2 + slope * float(bar_index - i2)
     if high > pRS or bar_index - pStart > waitBars
         pend := false
-    else if close < neck and close > emaS
+    else if low <= neck and neck > emaS
         pend := false
         sig := true
         nSig += 1
@@ -164,12 +196,13 @@ if pend
         label.new(bar_index, high, "SELL H&S\n→ EMA" + str.tostring(lenS), style=label.style_label_down, color=color.new(color.red, 0), textcolor=color.white, size=size.small)
         if not inTrade
             inTrade := true
-            tEntry := close
+            tEntry := math.min(neck, open)
             tStop := pRS + stopBuf
             tBar := bar_index
             line.new(bar_index, tStop, bar_index + 20, tStop, color=color.new(color.red, 30), style=line.style_dashed)
 
-alertcondition(sig, "Mini H&S SELL", "Mini H&S top: neckline broken, pullback toward EMA200")
+alertcondition(armed, "H&S armed", "H&S top formed: place a sell-stop at the neckline")
+alertcondition(sig, "H&S SELL", "H&S top: neckline broken, pullback toward EMA200")
 
 // 4) Stats table
 var table tb = table.new(position.top_right, 2, 7, bgcolor=color.new(color.black, 20), border_width=1)
