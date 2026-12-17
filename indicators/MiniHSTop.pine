@@ -1,0 +1,193 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © Chai.Ron_999
+//@version=6
+indicator("Mini H&S Top → EMA200 Pullback [Chai.Ron_999]", shorttitle="Mini H&S Top", overlay=true, max_lines_count=500, max_labels_count=500, max_bars_back=2000)
+
+// ───── Inputs ─────
+grpT = "Trend"
+lenF = input.int(20, "Fast EMA", minval=1, group=grpT)
+lenM = input.int(50, "Mid EMA", minval=1, group=grpT)
+lenS = input.int(200, "Target EMA (pullback to)", minval=1, group=grpT)
+lookback = input.int(100, "Head = highest high of last N bars", minval=10, maxval=1000, group=grpT)
+minExt = input.float(3.0, "Min head distance above target EMA (× ATR)", minval=0.0, step=0.5, group=grpT)
+
+grpP = "Pattern (small, 1m)"
+pvL = input.int(2, "Pivot left bars", minval=1, group=grpP)
+pvR = input.int(2, "Pivot right bars", minval=1, group=grpP)
+minSpan = input.int(5, "Min bars shoulder → shoulder", minval=3, group=grpP)
+maxSpan = input.int(30, "Max bars shoulder → shoulder", minval=5, group=grpP)
+maxHgt = input.float(4.0, "Max pattern height (× ATR)", minval=0.5, step=0.5, group=grpP)
+waitBars = input.int(15, "Bars to wait for neckline break", minval=1, group=grpP)
+
+grpX = "Trade test"
+stopBuf = input.float(2.0, "Stop buffer above right shoulder (points)", minval=0.0, step=0.5, group=grpX)
+maxHold = input.int(120, "Max bars in trade", minval=5, group=grpX)
+
+grpV = "Display"
+showEMA = input.bool(true, "Show EMAs", group=grpV)
+showLbl = input.bool(true, "Show LS / H / RS labels", group=grpV)
+showTbl = input.bool(true, "Show stats table", group=grpV)
+
+// ───── Core series ─────
+emaF = ta.ema(close, lenF)
+emaM = ta.ema(close, lenM)
+emaS = ta.ema(close, lenS)
+atr = ta.atr(14)
+ph = ta.pivothigh(high, pvL, pvR)
+pl = ta.pivotlow(low, pvL, pvR)
+
+plot(showEMA ? emaF : na, "Fast EMA", color=color.new(#2E9E7E, 0), linewidth=2)
+plot(showEMA ? emaM : na, "Mid EMA", color=color.new(#E07B2A, 0), linewidth=2)
+plot(showEMA ? emaS : na, "Target EMA", color=color.new(#2F5BE0, 0), linewidth=2)
+
+// ───── Alternating pivot list ─────
+var array<int> pType = array.new<int>()
+var array<float> pPrice = array.new<float>()
+var array<int> pIdx = array.new<int>()
+
+addPivot(int t, float p, int i) =>
+    int n = array.size(pType)
+    if n > 0 and array.get(pType, n - 1) == t
+        float last = array.get(pPrice, n - 1)
+        bool better = t == 1 ? p > last : p < last
+        if better
+            array.set(pPrice, n - 1, p)
+            array.set(pIdx, n - 1, i)
+    else
+        array.push(pType, t)
+        array.push(pPrice, p)
+        array.push(pIdx, i)
+    if array.size(pType) > 50
+        array.shift(pType)
+        array.shift(pPrice)
+        array.shift(pIdx)
+    true
+
+// ───── Pending pattern state ─────
+var bool pend = false
+var float pRS = na
+var float pL1 = na
+var float pL2 = na
+var int i1 = na
+var int i2 = na
+var int pStart = na
+var int lastHead = na
+
+// ───── Trade / stats state ─────
+var bool inTrade = false
+var float tEntry = na
+var float tStop = na
+var int tBar = na
+var int nPat = 0
+var int nSig = 0
+var int nWin = 0
+var int nLoss = 0
+var int nTo = 0
+var float sumPts = 0.0
+
+// 1) Manage open trade (before new signals)
+if inTrade and bar_index > tBar
+    bool hitStop = high >= tStop
+    bool hitTgt = low <= emaS
+    if hitStop
+        inTrade := false
+        nLoss += 1
+        sumPts += tEntry - tStop
+    else if hitTgt
+        inTrade := false
+        nWin += 1
+        sumPts += tEntry - emaS
+    else if bar_index - tBar >= maxHold
+        inTrade := false
+        nTo += 1
+        sumPts += tEntry - close
+
+// 2) Collect pivots, detect new pattern
+if not na(pl)
+    addPivot(-1, pl, bar_index - pvR)
+
+if not na(ph)
+    addPivot(1, ph, bar_index - pvR)
+    int n = array.size(pType)
+    if n >= 5 and array.get(pType, n - 1) == 1 and array.get(pType, n - 5) == 1
+        float ls = array.get(pPrice, n - 5)
+        float l1 = array.get(pPrice, n - 4)
+        float hd = array.get(pPrice, n - 3)
+        float l2 = array.get(pPrice, n - 2)
+        float rs = array.get(pPrice, n - 1)
+        int iLs = array.get(pIdx, n - 5)
+        int iL1 = array.get(pIdx, n - 4)
+        int iHd = array.get(pIdx, n - 3)
+        int iL2 = array.get(pIdx, n - 2)
+        int iRs = array.get(pIdx, n - 1)
+        int k0 = bar_index - iHd
+        bool shapeOk = hd > ls and hd > rs and ls > math.max(l1, l2) and rs > math.max(l1, l2)
+        int span = iRs - iLs
+        bool spanOk = span >= minSpan and span <= maxSpan
+        bool trendOk = emaF[k0] > emaM[k0] and emaM[k0] > emaS[k0]
+        bool extOk = hd - emaS[k0] >= minExt * atr[k0]
+        bool smallOk = hd - math.min(l1, l2) <= maxHgt * atr
+        bool newHead = na(lastHead) or iHd != lastHead
+        bool topOk = true
+        if shapeOk and spanOk and trendOk and extOk and smallOk and newHead
+            for k = k0 + 1 to k0 + lookback
+                if high[k] > hd
+                    topOk := false
+                    break
+            if topOk
+                pend := true
+                pRS := rs
+                pL1 := l1
+                pL2 := l2
+                i1 := iL1
+                i2 := iL2
+                pStart := bar_index
+                lastHead := iHd
+                nPat += 1
+                if showLbl
+                    label.new(iLs, ls, "LS", style=label.style_label_down, color=color.new(color.orange, 20), textcolor=color.white, size=size.tiny)
+                    label.new(iHd, hd, "H", style=label.style_label_down, color=color.new(color.red, 10), textcolor=color.white, size=size.tiny)
+                    label.new(iRs, rs, "RS", style=label.style_label_down, color=color.new(color.orange, 20), textcolor=color.white, size=size.tiny)
+
+// 3) Wait for neckline break
+bool sig = false
+if pend
+    float slope = (pL2 - pL1) / float(i2 - i1)
+    float neck = pL2 + slope * float(bar_index - i2)
+    if high > pRS or bar_index - pStart > waitBars
+        pend := false
+    else if close < neck and close > emaS
+        pend := false
+        sig := true
+        nSig += 1
+        line.new(i1, pL1, bar_index, neck, color=color.new(color.red, 0), width=2)
+        label.new(bar_index, high, "SELL H&S\n→ EMA" + str.tostring(lenS), style=label.style_label_down, color=color.new(color.red, 0), textcolor=color.white, size=size.small)
+        if not inTrade
+            inTrade := true
+            tEntry := close
+            tStop := pRS + stopBuf
+            tBar := bar_index
+            line.new(bar_index, tStop, bar_index + 20, tStop, color=color.new(color.red, 30), style=line.style_dashed)
+
+alertcondition(sig, "Mini H&S SELL", "Mini H&S top: neckline broken, pullback toward EMA200")
+
+// 4) Stats table
+var table tb = table.new(position.top_right, 2, 7, bgcolor=color.new(color.black, 20), border_width=1)
+if showTbl and barstate.islast
+    int closed = nWin + nLoss + nTo
+    float wr = closed > 0 ? 100.0 * nWin / closed : na
+    float avg = closed > 0 ? sumPts / closed : na
+    table.cell(tb, 0, 0, "Mini H&S Top", text_color=color.yellow, text_size=size.small)
+    table.cell(tb, 1, 0, "[Chai.Ron_999]", text_color=color.gray, text_size=size.small)
+    table.cell(tb, 0, 1, "Patterns", text_color=color.white, text_size=size.small)
+    table.cell(tb, 1, 1, str.tostring(nPat), text_color=color.white, text_size=size.small)
+    table.cell(tb, 0, 2, "Signals", text_color=color.white, text_size=size.small)
+    table.cell(tb, 1, 2, str.tostring(nSig), text_color=color.white, text_size=size.small)
+    table.cell(tb, 0, 3, "Hit EMA" + str.tostring(lenS), text_color=color.lime, text_size=size.small)
+    table.cell(tb, 1, 3, str.tostring(nWin), text_color=color.lime, text_size=size.small)
+    table.cell(tb, 0, 4, "Stopped / timeout", text_color=color.red, text_size=size.small)
+    table.cell(tb, 1, 4, str.tostring(nLoss) + " / " + str.tostring(nTo), text_color=color.red, text_size=size.small)
+    table.cell(tb, 0, 5, "Win %", text_color=color.white, text_size=size.small)
+    table.cell(tb, 1, 5, na(wr) ? "-" : str.tostring(wr, "#.0") + "%", text_color=color.white, text_size=size.small)
+    table.cell(tb, 0, 6, "Avg pts / trade", text_color=color.white, text_size=size.small)
+    table.cell(tb, 1, 6, na(avg) ? "-" : str.tostring(avg, "#.0"), text_color=color.white, text_size=size.small)
