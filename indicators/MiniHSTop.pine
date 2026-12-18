@@ -7,7 +7,7 @@ indicator("H&S Top Pullback [Chai.Ron_999]", shorttitle="H&S Top", overlay=true,
 grpT = "Trend"
 lenF = input.int(20, "Fast EMA", minval=1, group=grpT)
 lenM = input.int(50, "Mid EMA", minval=1, group=grpT)
-lenS = input.int(200, "Target EMA (pullback to)", minval=1, group=grpT)
+lenS = input.int(200, "Slow trend EMA", minval=1, group=grpT)
 lookback = input.int(100, "Head = highest high of last N bars", minval=10, maxval=1000, group=grpT)
 minExt = input.float(3.0, "Min head distance above target EMA (× ATR)", minval=0.0, step=0.5, group=grpT)
 runBars = input.int(120, "Strong run-up: look back N bars before left shoulder", minval=10, maxval=1000, group=grpT)
@@ -73,7 +73,7 @@ else
 
 plot(showEMA ? emaF : na, "Fast EMA", color=color.new(#2E9E7E, 0), linewidth=2)
 plot(showEMA ? emaM : na, "Mid EMA", color=color.new(#E07B2A, 0), linewidth=2)
-plot(showEMA ? emaS : na, "Target EMA", color=color.new(#2F5BE0, 0), linewidth=2)
+plot(showEMA ? emaS : na, "Slow EMA", color=color.new(#2F5BE0, 0), linewidth=2)
 
 // ───── Alternating pivot list ─────
 var array<int> pType = array.new<int>()
