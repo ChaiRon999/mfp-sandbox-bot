@@ -153,7 +153,7 @@ if not na(ph)
         int iL2 = array.get(pIdx, n - 2)
         int iRs = array.get(pIdx, n - 1)
         int k0 = bar_index - iHd
-        bool shapeOk = hd > ls and hd > rs and ls > math.max(l1, l2) and rs > math.max(l1, l2)
+        bool shapeOk = hd > ls and hd > rs and ls > l1 and rs > l2
         int span = iRs - iLs
         bool spanOk = span >= minSpan and span <= maxSpan
         bool trendOk = emaF[k0] > emaM[k0] and emaM[k0] > emaS[k0]
