@@ -10,6 +10,8 @@ lenM = input.int(50, "Mid EMA", minval=1, group=grpT)
 lenS = input.int(200, "Target EMA (pullback to)", minval=1, group=grpT)
 lookback = input.int(100, "Head = highest high of last N bars", minval=10, maxval=1000, group=grpT)
 minExt = input.float(3.0, "Min head distance above target EMA (× ATR)", minval=0.0, step=0.5, group=grpT)
+runBars = input.int(120, "Strong run-up: look back N bars before left shoulder", minval=10, maxval=1000, group=grpT)
+runPct = input.float(1.0, "Strong run-up: min rise to head (%)", minval=0.0, step=0.1, group=grpT)
 
 grpP = "Pattern (1m)"
 zzDev = input.float(2.0, "Min swing size (× ATR) - filters noise", minval=0.5, step=0.25, group=grpP)
@@ -165,7 +167,12 @@ if not na(ph)
                 if high[k] > hd
                     topOk := false
                     break
-            if topOk
+            float runLow = low[bar_index - iLs]
+            for k = bar_index - iLs to bar_index - iLs + runBars
+                if low[k] < runLow
+                    runLow := low[k]
+            bool runOk = (hd - runLow) / hd * 100.0 >= runPct
+            if topOk and runOk
                 pend := true
                 pRS := rs
                 pL1 := l1
