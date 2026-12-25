@@ -1,0 +1,255 @@
+//@version=6
+// © Chai.Ron_999
+// Sharp Move + Small W/M Breakout
+// After one sharp leg (default 150+ points with no pullback bigger than the swing size),
+// a small W (after a drop) or M (after a rally) forms within minutes.
+// Entry = break of the W/M neckline. Stop = beyond the two lows/highs. Target = fixed points.
+// Built for the 1-minute chart. Every trade is marked ✓ (target / profit) or ✗ (stop / loss)
+// and counted in the dashboard over all loaded history.
+indicator("Sharp Move + Small W/M Breakout [Chai.Ron_999]", shorttitle="W/M Breakout", overlay=true, max_labels_count=500, max_lines_count=500, max_bars_back=5000)
+
+// ───────── Inputs ─────────
+grpP = "Pattern"
+rev      = input.float(30,  "Swing size (points)", minval=1, group=grpP, tooltip="A swing is confirmed when price reverses by this many points. Also the biggest pullback allowed inside the sharp leg.")
+legMin   = input.float(150, "Sharp leg before the pattern: min points", minval=10, group=grpP)
+dMin     = input.float(30,  "W/M height: min points", minval=1, group=grpP)
+dMax     = input.float(120, "W/M height: max points", minval=1, group=grpP)
+tol      = input.float(10,  "Max gap between the two lows / highs (points)", minval=0, group=grpP)
+maxSpan  = input.int(0,     "Max bars between the two lows / highs (0 = off)", minval=0, group=grpP)
+useTrend = input.bool(true, "Trend filter: W only below EMA200 trend, M only above", group=grpP, tooltip="W needs EMA50 < EMA200, M needs EMA50 > EMA200.")
+
+grpT = "Trade"
+sideMode = input.string("Both", "Sides", options=["Both", "Longs only", "Shorts only"], group=grpT)
+tpPts    = input.float(60, "Target (points)", minval=1, group=grpT)
+buf      = input.float(3,  "Stop buffer beyond the lows / highs (points)", minval=0, group=grpT)
+waitB    = input.int(15,   "Entry window after the pattern (bars)", minval=1, group=grpT)
+holdB    = input.int(120,  "Max hold (bars) - then close at market", minval=1, group=grpT)
+
+grpV = "Display"
+showMarks = input.bool(true, "Show ✓ / ✗ on the chart", group=grpV)
+showLvls  = input.bool(true, "Show entry / stop / target lines", group=grpV)
+showPat   = input.bool(true, "Show W / M neckline", group=grpV)
+dashPos   = input.string("Top right", "Dashboard position", options=["Top right", "Top left", "Bottom right", "Bottom left"], group=grpV)
+
+canLong  = sideMode != "Shorts only"
+canShort = sideMode != "Longs only"
+
+e50  = ta.ema(close, 50)
+e200 = ta.ema(close, 200)
+
+// ───────── State ─────────
+var int   zd = 1
+var float ze = na
+var int   zi = 0
+if na(ze)
+    ze := high
+
+var array<int>   pT = array.new<int>()
+var array<float> pP = array.new<float>()
+var array<int>   pB = array.new<int>()
+
+// stats: 0 long wins, 1 long losses, 2 short wins, 3 short losses, 4 long pts, 5 short pts
+var array<float> st = array.from(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+
+var int   tDir = 0
+var float tE   = na
+var float tS   = na
+var float tT   = na
+var int   tBar = na
+var line  lE   = na
+var line  lS   = na
+var line  lT   = na
+
+var bool  pOn   = false
+var int   pDir  = 0
+var float pNeck = na
+var float pStop = na
+var int   pBar  = na
+
+addPivot(int t, float p, int b) =>
+    array.push(pT, t)
+    array.push(pP, p)
+    array.push(pB, b)
+    if array.size(pT) > 8
+        array.shift(pT)
+        array.shift(pP)
+        array.shift(pB)
+    true
+
+recordExit(int dir, float entry, float px) =>
+    pts = (px - entry) * dir
+    win = pts > 0
+    k   = (dir > 0 ? 0 : 2) + (win ? 0 : 1)
+    array.set(st, k, array.get(st, k) + 1)
+    kp  = dir > 0 ? 4 : 5
+    array.set(st, kp, array.get(st, kp) + pts)
+    if showMarks
+        label.new(bar_index, px, win ? "✓" : "✗", color=color.new(color.white, 100), textcolor=win ? color.new(#089981, 0) : color.new(#F23645, 0), style=label.style_label_center, size=size.large)
+    alert((dir > 0 ? "Long " : "Short ") + (win ? "WIN ✓ " : "LOSS ✗ ") + str.tostring(pts, "#.#") + " pts", alert.freq_once_per_bar)
+    win
+
+bool enteredLong  = false
+bool enteredShort = false
+
+// ───────── 1) Manage open trade ─────────
+if tDir != 0
+    if showLvls
+        line.set_x2(lE, bar_index)
+        line.set_x2(lS, bar_index)
+        line.set_x2(lT, bar_index)
+    if bar_index > tBar
+        hitS = tDir > 0 ? low <= tS : high >= tS
+        hitT = tDir > 0 ? high >= tT : low <= tT
+        float exitPx = na
+        if hitS
+            exitPx := tS
+        else if hitT
+            exitPx := tT
+        else if bar_index - tBar >= holdB
+            exitPx := close
+        if not na(exitPx)
+            recordExit(tDir, tE, exitPx)
+            tDir := 0
+
+// ───────── 2) Pending entry at the neckline ─────────
+if tDir == 0 and pOn
+    stopHit = pDir > 0 ? low <= pStop : high >= pStop
+    if bar_index - pBar > waitB or stopHit
+        pOn := false
+    else if (pDir > 0 ? high >= pNeck : low <= pNeck)
+        tDir := pDir
+        tE   := pDir > 0 ? math.max(pNeck, open) : math.min(pNeck, open)
+        tS   := pStop
+        tT   := tE + pDir * tpPts
+        tBar := bar_index
+        pOn  := false
+        enteredLong  := pDir > 0
+        enteredShort := pDir < 0
+        if showLvls
+            lE := line.new(bar_index, tE, bar_index + 1, tE, color=color.new(#7F77DD, 0), width=1)
+            lS := line.new(bar_index, tS, bar_index + 1, tS, color=color.new(#F23645, 0), style=line.style_dashed, width=1)
+            lT := line.new(bar_index, tT, bar_index + 1, tT, color=color.new(#089981, 0), style=line.style_dashed, width=1)
+        alert((tDir > 0 ? "W BUY" : "M SELL") + " @ " + str.tostring(tE, format.mintick) + "  SL " + str.tostring(tS, format.mintick) + "  TP " + str.tostring(tT, format.mintick), alert.freq_once_per_bar)
+        if (tDir > 0 ? low <= tS : high >= tS)
+            recordExit(tDir, tE, tS)
+            tDir := 0
+
+// ───────── 3) Swings (points zigzag) ─────────
+int newp = 0
+if zd == 1
+    if high >= ze
+        ze := high
+        zi := bar_index
+    else if ze - low >= rev
+        addPivot(1, ze, zi)
+        zd := -1
+        ze := low
+        zi := bar_index
+        newp := 1
+else
+    if low <= ze
+        ze := low
+        zi := bar_index
+    else if high - ze >= rev
+        addPivot(-1, ze, zi)
+        zd := 1
+        ze := high
+        zi := bar_index
+        newp := -1
+
+// ───────── 4) Pattern: sharp leg + small W / M ─────────
+n = array.size(pT)
+if newp != 0 and n >= 4
+    P0 = array.get(pP, n - 4)
+    A  = array.get(pP, n - 3)
+    ia = array.get(pB, n - 3)
+    B  = array.get(pP, n - 2)
+    ib = array.get(pB, n - 2)
+    K  = array.get(pP, n - 1)
+    ik = array.get(pB, n - 1)
+    spanOk = maxSpan == 0 or ik - ia <= maxSpan
+    // W after a sharp drop: P0 = high, A = low 1, B = neck, K = low 2
+    if newp == -1 and canLong
+        lo  = math.min(A, K)
+        dep = B - lo
+        if dep >= dMin and dep <= dMax and math.abs(K - A) <= tol and P0 - A >= legMin and spanOk and (not useTrend or e50 < e200)
+            pOn   := true
+            pDir  := 1
+            pNeck := B
+            pStop := lo - buf
+            pBar  := bar_index
+            if showPat
+                line.new(ib, B, bar_index + waitB, B, color=color.new(#7F77DD, 30), style=line.style_dotted, width=1)
+                label.new(ik, K, "W", color=color.new(#089981, 20), textcolor=color.white, style=label.style_label_up, size=size.tiny)
+    // M after a sharp rally: P0 = low, A = high 1, B = neck, K = high 2
+    if newp == 1 and canShort
+        hi  = math.max(A, K)
+        dep = hi - B
+        if dep >= dMin and dep <= dMax and math.abs(K - A) <= tol and A - P0 >= legMin and spanOk and (not useTrend or e50 > e200)
+            pOn   := true
+            pDir  := -1
+            pNeck := B
+            pStop := hi + buf
+            pBar  := bar_index
+            if showPat
+                line.new(ib, B, bar_index + waitB, B, color=color.new(#7F77DD, 30), style=line.style_dotted, width=1)
+                label.new(ik, K, "M", color=color.new(#F23645, 20), textcolor=color.white, style=label.style_label_down, size=size.tiny)
+
+plotshape(enteredLong,  "W buy",  shape.triangleup,   location.belowbar, color.new(#089981, 0), size=size.small)
+plotshape(enteredShort, "M sell", shape.triangledown, location.abovebar, color.new(#F23645, 0), size=size.small)
+
+// ───────── Dashboard ─────────
+pos = dashPos == "Top right" ? position.top_right : dashPos == "Top left" ? position.top_left : dashPos == "Bottom right" ? position.bottom_right : position.bottom_left
+var table tb = table.new(pos, 4, 8, bgcolor=color.new(#131722, 10), border_color=color.new(#363A45, 0), border_width=1, frame_color=color.new(#363A45, 0), frame_width=1)
+
+cell(int c, int r, string txt, color tc) =>
+    table.cell(tb, c, r, txt, text_color=tc, text_size=size.small)
+
+pct(float w, float l) => w + l > 0 ? str.tostring(100 * w / (w + l), "#.0") + "%" : "-"
+avgPts(float p, float w, float l) => w + l > 0 ? str.tostring(p / (w + l), "#.0") : "-"
+
+if barstate.islast
+    lw = array.get(st, 0)
+    ll = array.get(st, 1)
+    sw = array.get(st, 2)
+    sl = array.get(st, 3)
+    lp = array.get(st, 4)
+    sp = array.get(st, 5)
+    aw = lw + sw
+    al = ll + sl
+    ap = lp + sp
+    wh = color.white
+    g  = color.new(#089981, 0)
+    r  = color.new(#F23645, 0)
+    cell(0, 0, "W/M Breakout", color.new(#FFB74D, 0))
+    cell(1, 0, "LONG", g)
+    cell(2, 0, "SHORT", r)
+    cell(3, 0, "ALL", wh)
+    cell(0, 1, "Trades", wh)
+    cell(1, 1, str.tostring(lw + ll, "#"), wh)
+    cell(2, 1, str.tostring(sw + sl, "#"), wh)
+    cell(3, 1, str.tostring(aw + al, "#"), wh)
+    cell(0, 2, "✓ Wins", g)
+    cell(1, 2, str.tostring(lw, "#"), g)
+    cell(2, 2, str.tostring(sw, "#"), g)
+    cell(3, 2, str.tostring(aw, "#"), g)
+    cell(0, 3, "✗ Losses", r)
+    cell(1, 3, str.tostring(ll, "#"), r)
+    cell(2, 3, str.tostring(sl, "#"), r)
+    cell(3, 3, str.tostring(al, "#"), r)
+    cell(0, 4, "Win %", wh)
+    cell(1, 4, pct(lw, ll), wh)
+    cell(2, 4, pct(sw, sl), wh)
+    cell(3, 4, pct(aw, al), wh)
+    cell(0, 5, "Avg pts / trade", wh)
+    cell(1, 5, avgPts(lp, lw, ll), wh)
+    cell(2, 5, avgPts(sp, sw, sl), wh)
+    cell(3, 5, avgPts(ap, aw, al), wh)
+    cell(0, 6, "Total pts", wh)
+    cell(1, 6, str.tostring(lp, "#"), wh)
+    cell(2, 6, str.tostring(sp, "#"), wh)
+    cell(3, 6, str.tostring(ap, "#"), wh)
+    status = tDir > 0 ? "In LONG" : tDir < 0 ? "In SHORT" : pOn ? (pDir > 0 ? "W armed @ " : "M armed @ ") + str.tostring(pNeck, format.mintick) : "Waiting"
+    cell(0, 7, "Status", wh)
+    table.cell(tb, 1, 7, status, text_color=color.new(#FFB74D, 0), text_size=size.small)
+    table.merge_cells(tb, 1, 7, 3, 7)
