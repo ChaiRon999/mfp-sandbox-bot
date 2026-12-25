@@ -1,7 +1,7 @@
 //@version=6
 // © Chai.Ron_999
 // Sharp Move + Small W/M Breakout
-// After one sharp leg (default 150+ points with no pullback bigger than the swing size),
+// After one sharp leg (default 120+ points with no pullback bigger than the swing size),
 // a small W (after a drop) or M (after a rally) forms within minutes.
 // Entry = break of the W/M neckline. Stop = beyond the two lows/highs. Target = fixed points.
 // Built for the 1-minute chart. Every trade is marked ✓ (target / profit) or ✗ (stop / loss)
@@ -11,10 +11,10 @@ indicator("Sharp Move + Small W/M Breakout [Chai.Ron_999]", shorttitle="W/M Brea
 // ───────── Inputs ─────────
 grpP = "Pattern"
 rev      = input.float(30,  "Swing size (points)", minval=1, group=grpP, tooltip="A swing is confirmed when price reverses by this many points. Also the biggest pullback allowed inside the sharp leg.")
-legMin   = input.float(150, "Sharp leg before the pattern: min points", minval=10, group=grpP)
+legMin   = input.float(120, "Sharp leg before the pattern: min points", minval=10, group=grpP)
 dMin     = input.float(30,  "W/M height: min points", minval=1, group=grpP)
 dMax     = input.float(120, "W/M height: max points", minval=1, group=grpP)
-tol      = input.float(10,  "Max gap between the two lows / highs (points)", minval=0, group=grpP)
+tol      = input.float(20,  "Max gap between the two lows / highs (points)", minval=0, group=grpP)
 maxSpan  = input.int(0,     "Max bars between the two lows / highs (0 = off)", minval=0, group=grpP)
 useTrend = input.bool(true, "Trend filter: W only below EMA200 trend, M only above", group=grpP, tooltip="W needs EMA50 < EMA200, M needs EMA50 > EMA200.")
 
