@@ -1,0 +1,37 @@
+name: Download ticks (15m bar endings)
+on:
+  workflow_dispatch:
+    inputs:
+      symbol:
+        description: "Dukascopy symbol"
+        default: "USATECHIDXUSD"
+      start:
+        description: "From date (YYYY-MM-DD)"
+        default: "2026-01-01"
+      end:
+        description: "To date (YYYY-MM-DD, exclusive)"
+        default: "2026-12-25"
+permissions:
+  contents: write
+concurrency:
+  group: data-download
+  cancel-in-progress: false
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download
+        run: python tools/fetch_ticks.py "${{ inputs.symbol }}" "${{ inputs.start }}" "${{ inputs.end }}"
+      - name: Save to repo
+        run: |
+          git config user.name "history-bot"
+          git config user.email "history-bot@users.noreply.github.com"
+          git add data/
+          git commit -m "Add tick summary: ${{ inputs.symbol }} ${{ inputs.start }}..${{ inputs.end }}" || echo "nothing new"
+          git pull --rebase origin main
+          git push
