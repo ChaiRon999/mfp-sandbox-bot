@@ -23,11 +23,11 @@ useTrend = input.bool(true, "Trend filter: W only below EMA200 trend, M only abo
 
 grpT = "Trade"
 sideMode = input.string("Both", "Sides", options=["Both", "Longs only", "Shorts only"], group=grpT)
-entryMode = input.string("SOS (neckline break)", "Entry", options=["SOS (neckline break)", "LPS (pullback to neckline)"], group=grpT, tooltip="SOS: enter when the neckline breaks. LPS: after the break, wait for price to come back to the neckline and enter there with a tight stop.")
-lpsTol   = input.float(5,  "LPS: entry this many points beyond the neckline", minval=0, group=grpT)
-lpsStop  = input.float(25, "LPS: stop distance below/above the neckline (points)", minval=1, group=grpT)
+entryMode = input.string("LPS (pullback to neckline)", "Entry", options=["SOS (neckline break)", "LPS (pullback to neckline)"], group=grpT, tooltip="SOS: enter when the neckline breaks. LPS: after the break, wait for price to come back to the neckline and enter there with a tight stop.")
+lpsTol   = input.float(0,  "LPS: entry this many points beyond the neckline", minval=0, group=grpT)
+lpsStop  = input.float(30, "LPS: stop distance below/above the neckline (points)", minval=1, group=grpT)
 lpsWait  = input.int(30,   "LPS: max bars to wait for the pullback", minval=1, group=grpT)
-tpPts    = input.float(60, "Target (points)", minval=1, group=grpT)
+tpPts    = input.float(40, "Target (points)", minval=1, group=grpT)
 buf      = input.float(3,  "Stop buffer beyond the lows / highs (points)", minval=0, group=grpT)
 waitB    = input.int(15,   "Entry window after the pattern (bars)", minval=1, group=grpT)
 holdB    = input.int(120,  "Max hold (bars) - then close at market", minval=1, group=grpT)
